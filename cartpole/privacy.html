@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy · Cartpole Experiment Portal</title><link rel="stylesheet" href="./style.css"></head>
+<body><div class="privacy-page">
+<a href="./">Return to the experiment portal</a>
+<h1>Privacy at the experiment bench</h1>
+<p>Updated 29 November 2026. The Cartpole Experiment Portal is operated by Sajiv Shah. Contact <a href="mailto:sajiv.shah@gmail.com">sajiv.shah@gmail.com</a> with privacy questions or to request access to, correction of, or deletion of your account information.</p>
+<h2>Watching the rig</h2>
+<p>The live rig video and encoder display are public. You can watch without signing in. Video delivery uses the portal's camera relay and public HTTPS connection.</p>
+<h2>Google sign-in and account information</h2>
+<p>If you choose Sign in with Google, the portal receives your Google account identifier, display name, email address and email-verification status. It uses these to identify your account, allow signed-in users to join the queue, let managers block or unblock access, and associate queue positions and control sessions with you. The portal does not request access to your Gmail, Drive, Calendar or other Google account contents.</p>
+<p>The browser keeps its portal sign-in token in this tab's session storage. The server stores a hash of that token; login tokens expire after 12 hours. A control session has a separate maximum of 30 minutes and ends after 5 minutes without activity.</p>
+<h2>Sessions, activity and experiments</h2>
+<p>The portal stores membership, queue order, session start/end times, last-seen and last-activity timestamps, and an audit history of access-management events. Activity timestamps enforce the inactivity limit; the portal does not record the text of your keystrokes.</p>
+<p>Submitted controller files, run settings, results and available recordings are retained for experiment operation, analysis, and controller research and development. Experiment recordings may include sensor observations, issued actions, timing, errors and other run diagnostics.</p>
+<h2>Who can see this information</h2>
+<p>Signed-in users can see display names in the control queue and the active session. Managers can see account names and email addresses, membership, presence, queue and session history, audit records, and submitted experiments and recordings. The normal user interface limits experiment history to its owner; managers can review it.</p>
+<p>Google processes sign-in requests through Google Identity Services. The portal's public connection uses Tailscale Funnel. These providers process requests according to their own services and privacy terms.</p>
+<h2>Storage and account requests</h2>
+<p>Account, queue, session and audit data are stored on the portal server. Experiment recordings can be archived to storage managed by the operator. Account and experiment history do not have an automatic deletion schedule; contact the operator to request deletion or other account changes. Blocking an account ends control access but does not automatically erase historical experiments or audit records.</p>
+<p>Signing out removes this tab's sign-in token and asks the server to end your control session. Viewing or polling the camera does not keep a control session active.</p>
+</div></body></html>
