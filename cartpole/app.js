@@ -4,7 +4,7 @@ const deployment = window.CARTPOLE_CONFIG || {};
 const apiOrigin = deployment.apiOrigin || '';
 const apiURL = path => apiOrigin + path;
 let token = sessionStorage.getItem('cartpole-token') || '';
-let localCredentials = null, approvalJob = null, identity = null;
+let approvalJob = null, identity = null;
 let jobs = [], reservations = [], config = {}, activeView = 'experiments';
 let videoPlayer = null;
 let disturbanceTimer=null, disturbancePolling=false, disturbanceState=null, disturbanceSending=false;
@@ -14,22 +14,26 @@ let runClockTimer=null, runClockTick=null, runClockPolling=false;
 function cameraAvailable() { return Boolean(config.camera_url && config.camera_available !== false); }
 let cameraBlob = null, cameraAbort = null;
 let cameraRunning = false, cameraTimer = null, cameraWatchdog = null, cameraGeneration = 0;
-$('token').value = token;
 
 async function request(path, body, signal) {
   const response = await fetch(apiURL(path), {
     redirect: 'error', signal,
     method: body === undefined ? 'GET' : 'POST',
-    headers: { Authorization: 'Bearer ' + token, ...(body === undefined ? {} : {'Content-Type': 'application/json'}) },
+    headers: { ...(token ? {Authorization: 'Bearer ' + token} : {}), ...(body === undefined ? {} : {'Content-Type': 'application/json'}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || `Request failed (${response.status})`);
+    const error = new Error(data.error || `Request failed (${response.status})`);
+    error.status = response.status; throw error;
   }
   return response;
 }
-async function api(path, body) { return (await request(path, body)).json(); }
+async function api(path, body) {
+  const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), 15000);
+  try { return await (await request(path, body, abort.signal)).json(); }
+  finally { clearTimeout(timeout); }
+}
 function message(text) { $('message').textContent = text; }
 function action(label, handler, quiet = true) {
   const button = document.createElement('button');
@@ -54,7 +58,7 @@ function showView(view) {
 for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => { location.hash = button.dataset.view; };
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
 showView(location.hash.slice(1));
-$('access-toggle').onclick = () => { $('access-panel').open = true; $('access-panel').scrollIntoView({block: 'center'}); $('token').focus(); };
+$('access-toggle').onclick = () => { $('master-panel').open = true; $('master-panel').scrollIntoView({block:'center'}); };
 
 function artifactFormat(filename) {
   const extension = filename.toLowerCase().split('.').pop();
@@ -143,7 +147,7 @@ function renderJobs() {
         catch (error) { message(error.message); cancel.disabled = false; }
       }); cancel.disabled = job.cancel_requested; actions.append(cancel);
     }
-    if (identity?.role === 'operator' && job.status === 'awaiting_approval') {
+    if ((identity?.manager || identity?.role === 'operator') && job.status === 'awaiting_approval') {
       actions.append(action('Inspect artifact', async () => {
         try {
           const artifact = await api('/api/jobs/' + job.id + '/artifact');
@@ -201,9 +205,8 @@ async function refresh() {
     const data = await api('/api/jobs'); jobs = data.jobs;
     $('submission').hidden = identity.role !== 'submit';
     $('operator-upload-note').hidden = identity.role === 'submit';
-    $('connection').textContent = identity.role + ' · ' + identity.principal;
+    $('connection').textContent = identity.manager ? 'Manager · signed in' : 'Signed in';
     document.body.classList.add('connected');
-    $('access-panel').open = false;
     renderJobs(); message('');
     try {
       config = await api('/api/config');
@@ -220,23 +223,8 @@ async function refresh() {
       $('reservation-status').textContent = 'Reservation configuration is unavailable. Restart the updated portal server.';
       $('reservation-form').hidden = true;
     }
-  } catch (error) { $('connection').textContent = 'Connection needs attention'; document.body.classList.remove('connected'); message(error.message); }
+  } catch (error) { if (error.status === 401) window.portalLoginExpired?.(); $('connection').textContent = 'Connection needs attention'; document.body.classList.remove('connected'); message(error.message); }
 }
-$('connect').onclick = () => { token = $('token').value.trim(); sessionStorage.setItem('cartpole-token', token); refresh(); };
-$('forget').onclick = () => {
-  clearTimeout(rigStatusTimer); $('rig-status').textContent = 'Connect to check rig availability.'; $('rig-status').classList.remove('blocked');
-  pauseCamera(); clearTimeout(angleTimer); clearTimeout(disturbanceTimer); disturbanceState=null; renderDisturbance(); for(const id of ['controller','policy']) $('demo-'+id).disabled=true; localCredentials = null; identity = null; config = {}; jobs = []; reservations = [];
-  $('credential-file').value = ''; $('dev-role').disabled = true; token = ''; $('token').value = '';
-  sessionStorage.removeItem('cartpole-token'); renderJobs(); $('reservations').replaceChildren();
-  resetRunClock();
-  $('connection').textContent = 'Not connected'; document.body.classList.remove('connected');
-  $('artifact-download').hidden = true; $('artifact-download').onclick = null;
-  $('result-body').textContent = 'Select a run to inspect its result.'; $('result').open = false;
-  $('reservation-form').hidden = true; $('reservation-status').textContent = 'Connect to check reservation availability.';
-  $('reservation-assignment').hidden = true; drawAngle({}, null);
-  $('submission').hidden = false; $('operator-upload-note').hidden = true;
-  message(''); $('access-panel').open = true;
-};
 $('refresh').onclick = refresh; $('refresh-data').onclick = refresh;
 $('file').onchange = () => {
   const file = $('file').files[0];
@@ -268,32 +256,6 @@ $('approval-confirm').onclick = async () => {
   catch (error) { $('approval-error').textContent = error.message; }
   finally { $('approval-confirm').disabled = false; }
 };
-function connectLocalRole() {
-  const selected = Object.entries(localCredentials || {}).find(([, principal]) => principal[1] === $('dev-role').value);
-  if (!selected) { message('No credential for this role.'); return; }
-  $('token').value = selected[0]; $('connect').click();
-}
-$('dev-role').onchange = connectLocalRole;
-$('credential-file').onchange = async () => {
-  const file = $('credential-file').files[0]; if (!file) return;
-  try {
-    if (file.size > 16384) throw new Error('Credential file is too large.');
-    const data = JSON.parse(await file.text());
-    const entries = data && !Array.isArray(data) && typeof data === 'object' ? Object.entries(data) : [];
-    if (!entries.length || entries.length > 2 || !entries.every(([key, value]) =>
-      /^[0-9a-f]{64}$/.test(key) && Array.isArray(value) && value.length === 2 &&
-      typeof value[0] === 'string' && value[0].length > 0 && ['submit','operator'].includes(value[1])) ||
-      new Set(entries.map(([,value]) => value[1])).size !== entries.length)
-      throw new Error('Choose a portal sign-in file containing a submitter or operator credential.');
-    pauseCamera();
-    localCredentials = data;
-    for (const option of $('dev-role').options) option.disabled = !entries.some(([,value]) => value[1] === option.value);
-    $('dev-role').value = entries.some(([,value]) => value[1] === 'submit') ? 'submit' : 'operator';
-    $('dev-role').disabled = entries.length === 1;
-    connectLocalRole();
-  } catch (error) { message(error.message); }
-};
-
 function setCameraLive(live) {
   const indicator = $('camera-live');
   if (indicator && indicator.hidden !== !live) indicator.hidden = !live;
@@ -401,13 +363,6 @@ $('reservation-form').onsubmit = async event => {
   } catch (error) { $('reservation-message').textContent = error.message; }
   finally { button.disabled = false; }
 };
-if (!deployment.hosted) fetch(apiURL('/api/dev-info'), {redirect: 'error'}).then(response => response.ok ? response.json() : null).then(info => {
-  if (!deployment.hosted && info?.local_preview === true && ['127.0.0.1', 'localhost'].includes(location.hostname)) {
-    $('dev-preview').hidden = false; $('dev-access').hidden = false; $('environment').textContent = 'Local development';
-  }
-}).catch(() => {});
-if (token) refresh();
-
 async function refreshDemos() {
   try {
     const data = await api('/api/demos');

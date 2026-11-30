@@ -1,21 +1,20 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cartpole · Experiment bench</title><link rel="stylesheet" href="./style.css?v=6ca6b6888022"><script src="./config.js?v=6ca6b6888022" defer></script><script src="./video.js?v=6ca6b6888022" defer></script><script src="./app.js?v=6ca6b6888022" defer></script><script src="./access.js?v=6ca6b6888022" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cartpole · Experiment bench</title><link rel="stylesheet" href="./style.css?v=d496ac5d65e8"><script src="./config.js?v=d496ac5d65e8" defer></script><script src="./video.js?v=d496ac5d65e8" defer></script><script src="./app.js?v=d496ac5d65e8" defer></script><script src="./access.js?v=d496ac5d65e8" defer></script></head>
 <body>
 <a href="#workspace" class="skip-link">Skip to workspace</a>
 <aside class="sidebar">
   <a class="brand" href="#experiments" aria-label="Cartpole experiment bench"><svg viewBox="0 0 44 48" fill="none" aria-hidden="true"><path d="M4 40h36M15 35h16v-8H15zM23 27 12 8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="8" r="4" fill="currentColor"/><circle cx="19" cy="38" r="2" fill="currentColor"/><circle cx="28" cy="38" r="2" fill="currentColor"/></svg><span>Cartpole<small>Experiment bench</small></span></a>
   <nav aria-label="Workspace"><button class="nav-button active" data-view="experiments" aria-current="page"><span aria-hidden="true">◈</span> Experiments</button><button class="nav-button" data-view="docs"><span aria-hidden="true">↗</span> How it works</button><button class="nav-button" data-view="data"><span aria-hidden="true">≋</span> Run data</button></nav>
-  <div class="sidebar-bottom"><span class="connection-dot" aria-hidden="true"></span><strong id="connection">Not connected</strong><p>One rig. Room to experiment.</p><button id="access-toggle" class="sidebar-access">Manage access</button></div>
+  <div class="sidebar-bottom"><span class="connection-dot" aria-hidden="true"></span><strong id="connection">Watching live</strong><p>One rig. Room to experiment.</p><button id="access-toggle" class="sidebar-access" hidden>Manage users and queue</button></div>
 </aside>
 <main id="workspace">
-  <header class="topbar"><span>Controls laboratory</span><span id="environment" class="environment">Private workspace</span></header>
+  <header class="topbar"><span>Controls laboratory</span><span id="environment" class="environment">Public video · signed-in control</span></header>
   <section id="dev-preview" class="preview" hidden><span class="preview-dot" aria-hidden="true"></span><div><strong>Development preview</strong><p>Uploads and reviews are saved locally. No execution worker is connected to this preview.</p></div></section>
-  <details class="access" id="access-panel" open><summary>Workspace access <span>Sign in with a private file or token</span></summary><div class="access-content"><div class="token-row"><label for="token">Access token</label><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Your private API token"><button id="connect">Connect</button><button id="forget" class="quiet">Forget token</button></div><p class="muted">Your token stays in this browser tab for this session.</p><div id="dev-access" class="dev-access"><div><label for="credential-file">Sign in with file</label><input id="credential-file" type="file" accept=".json,application/json"></div><div><label for="dev-role">Access role</label><select id="dev-role" disabled><option value="submit">Submitter</option><option value="operator">Operator</option></select></div><p>Choose your private portal sign-in JSON file. It is read locally; only its credential is sent to the configured rig API. Keep this file private.</p></div></div></details>
-  <section id="control-access" class="control-access panel" hidden aria-labelledby="control-title">
+  <section id="control-access" class="control-access panel" aria-labelledby="control-title">
     <div class="section-heading"><h2 id="control-title">Your time at the bench</h2><span>30 minutes maximum · 5 minutes idle</span></div>
     <p>Everyone can watch the live feed. Signed-in users take turns controlling and testing the system.</p>
-    <div id="google-signin"></div><p id="signin-status" role="status"></p>
+    <div id="google-signin"></div><p id="signin-status" role="status">Loading Google sign-in…</p><button id="signin-retry" class="quiet" hidden>Retry sign-in</button>
     <p id="control-status" role="status" aria-live="polite"></p>
     <div class="control-buttons"><button id="join-control" disabled>Join queue</button><button id="leave-control" class="quiet" disabled>Leave queue / end session</button><button id="keep-control" class="quiet" hidden>Continue my session</button><button id="google-signout" class="quiet" hidden>Sign out</button></div>
     <ol id="control-queue" aria-label="Control queue"></ol>

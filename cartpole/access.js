@@ -1,5 +1,5 @@
 'use strict';
-let accessEnabled = false, accessState = null, accessTimer = null, accessPolling = false;
+let accessEnabled = true, accessState = null, accessTimer = null, accessPolling = false;
 let googleNonce = '', lastActivitySent = 0, accessServerOffset = 0, accessReceivedAt = 0;
 
 function accessText(id, text) { $(id).textContent = text; }
@@ -18,12 +18,13 @@ function controlUI() {
   $('leave-control').disabled = !state?.user || !(allowed || state.queue.some(row => row.owner === state.user.id));
   $('keep-control').hidden = !allowed;
   $('google-signout').hidden = !identity;
-  $('master-panel').hidden = !state?.master;
+  $('master-panel').hidden = !state?.manager;
+  $('access-toggle').hidden = !state?.manager;
   $('google-signin').hidden = Boolean(identity);
+  if (state?.user) accessText('signin-status', 'Signed in as ' + state.user.email + (state.manager ? ' · Manager access' : '') + '.');
   if (!state) {
     accessText('control-status', 'Sign in with Google to join the queue. Video is open to everyone.');
-  } else if (state.master) {
-    accessText('control-status', 'Manager access. Sign in with Google to take a turn controlling the rig.');
+
   } else if (!state.user?.member) {
     accessText('control-status', 'Signed in as ' + (state.user?.email || 'a user') + '. Your queue access is blocked. Contact a manager.');
   } else if (allowed && state.active) {
@@ -44,7 +45,7 @@ function renderAccess(state) {
   for (const row of state.queue) {
     const li = document.createElement('li');
     li.textContent = row.display_name + (row.owner === state.user?.id ? ' (you)' : '');
-    if (state.master) {
+    if (state.manager) {
       li.append(action('Remove', () => accessAction('/api/master/queue/remove', {owner: row.owner})));
       const index = state.queue.indexOf(row);
       if (index > 0) li.append(action('Move up', () => {
@@ -58,7 +59,7 @@ function renderAccess(state) {
   if (!state.queue.length) {
     const li = document.createElement('li'); li.textContent = 'No one is waiting.'; list.append(li);
   }
-  if (state.master) renderMaster(state);
+  if (state.manager) renderMaster(state);
   controlUI();
 }
 
@@ -95,11 +96,17 @@ async function pollAccess() {
   clearTimeout(accessTimer);
   if (!accessEnabled || accessPolling) return;
   accessPolling = true;
+  const credential = token;
   try {
-    if (token) renderAccess(await api('/api/control'));
+    if (credential) {
+      const state = await api('/api/control');
+      if (credential === token) renderAccess(state);
+    }
     else { accessState = null; controlUI(); }
   } catch (error) {
+    if (credential !== token) return;
     // A failed status request disables controls until authority is confirmed.
+    if (error.status === 401 || error.status === 403) clearGoogleLogin();
     accessState = null; controlUI(); accessText('control-status', error.message);
   } finally {
     accessPolling = false; accessTimer = setTimeout(pollAccess, 5000);
@@ -121,26 +128,30 @@ async function signOutGoogle() {
   try { if (token) await api('/api/auth/logout', {}); }
   catch (error) { accessText('signin-status', 'Signed out of this tab. The server session will expire if the connection is unavailable.'); }
   token = ''; identity = null; accessState = null;
-  sessionStorage.removeItem('cartpole-token'); $('token').value = '';
+  sessionStorage.removeItem('cartpole-token');
   jobs = []; renderJobs();
   $('connection').textContent = 'Watching live';
   document.body.classList.remove('connected');
   window.google?.accounts.id.disableAutoSelect();
-  controlUI(); await publicView(); await prepareGoogle();
+  resetRunClock(); controlUI(); await prepareGoogle();
 }
 $('google-signout').onclick = signOutGoogle;
-const oldForget = $('forget').onclick;
-$('forget').onclick = () => accessEnabled ? signOutGoogle() : oldForget();
-const oldConnect = $('connect').onclick;
-$('connect').onclick = async () => { oldConnect(); if (accessEnabled) await pollAccess(); };
+function clearGoogleLogin() {
+  token = ''; identity = null; accessState = null;
+  sessionStorage.removeItem('cartpole-token');
+  jobs = []; renderJobs(); resetRunClock();
+  document.body.classList.remove('connected');
+  controlUI();
+}
+window.portalLoginExpired = clearGoogleLogin;
 
 async function receiveGoogle(response) {
   try {
     const result = await api('/api/auth/google', {credential:response.credential, nonce:googleNonce});
-    token = result.token; sessionStorage.setItem('cartpole-token', token); $('token').value = '';
+    token = result.token; sessionStorage.setItem('cartpole-token', token);
     accessText('signin-status', 'Signed in. Join the queue when you are ready.');
     await refresh(); await pollAccess();
-  } catch (error) { accessText('signin-status', error.message); await prepareGoogle(); }
+  } catch (error) { accessText('signin-status', error.message); $('signin-retry').hidden = false; await prepareGoogle(); }
 }
 async function prepareGoogle() {
   const clientId = deployment.googleClientId || window.portalGoogleClientId;
@@ -150,7 +161,9 @@ async function prepareGoogle() {
     window.google.accounts.id.initialize({client_id:clientId, nonce:googleNonce, callback:receiveGoogle, auto_select:false});
     $('google-signin').replaceChildren();
     window.google.accounts.id.renderButton($('google-signin'), {type:'standard', theme:'outline', size:'large', text:'signin_with'});
-  } catch (error) { accessText('signin-status', error.message); }
+    $('signin-retry').hidden = true;
+    accessText('signin-status', identity ? 'Signed in. Join the queue when you are ready.' : 'Sign in with Google to join the queue.');
+  } catch (error) { accessText('signin-status', 'Google sign-in is unavailable: ' + error.message); $('signin-retry').hidden = false; }
 }
 
 async function sendHumanActivity(event) {
@@ -163,32 +176,36 @@ async function sendHumanActivity(event) {
 document.addEventListener('pointerdown', sendHumanActivity);
 document.addEventListener('keydown', sendHumanActivity);
 
+async function loadGoogle() {
+  if (window.google?.accounts?.id) return prepareGoogle();
+  let script = document.getElementById('google-identity-script');
+  if (script) script.remove();
+  script = document.createElement('script'); script.id = 'google-identity-script';
+  script.src = 'https://accounts.google.com/gsi/client'; script.async = true;
+  script.onload = prepareGoogle;
+  script.onerror = () => {
+    accessText('signin-status', 'Google sign-in could not load. Check your connection and retry.');
+    $('signin-retry').hidden = false;
+  };
+  document.head.append(script);
+}
 async function bootAccess() {
+  controlUI();
+  $('signin-retry').hidden = true;
+  accessText('signin-status', 'Loading Google sign-in…');
+  // Authentication boot does not depend on camera/config requests succeeding.
+  publicView().catch(error => { $('camera-error').textContent = error.message; });
   try {
     const settings = await api('/api/auth/config');
-    if (!settings.enabled) return;
-    accessEnabled = true;
-    $('control-access').hidden = false; $('dev-access').hidden = true;
-    $('environment').textContent = 'Public video · signed-in control';
-    $('access-panel').querySelector('summary').textContent = 'Manager API key';
-    $('access-panel').open = false;
-    $('submission').hidden = false;
-    $('operator-upload-note').textContent = 'Sign in with Google and join the queue to upload an experiment.';
-    accessText('connection', token ? 'Checking sign-in' : 'Watching live');
-    const cameraHint = $('camera-placeholder').querySelector('p');
-    if (cameraHint) cameraHint.textContent = 'Live video is public. Preview availability depends on the camera service.';
-    controlUI(); await publicView();
+    if (!settings.enabled || !settings.google_client_id) throw new Error('Google sign-in is not configured on the portal server.');
     window.portalGoogleClientId = settings.google_client_id;
-    if (settings.google_client_id) {
-      const script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client'; script.async = true;
-      script.onload = prepareGoogle;
-      script.onerror = () => accessText('signin-status', 'Google sign-in could not load. Check your connection and reload.');
-      document.head.append(script);
-    } else {
-      accessText('signin-status', 'Google sign-in is awaiting the portal owner’s Google web client ID. Video remains public.');
-    }
+    loadGoogle();
+    if (token) await refresh();
     await pollAccess();
-  } catch (error) { accessText('signin-status', error.message); }
+  } catch (error) {
+    accessText('signin-status', error.message + ' Retry when the connection is available.');
+    $('signin-retry').hidden = false;
+  }
 }
+$('signin-retry').onclick = bootAccess;
 bootAccess();
