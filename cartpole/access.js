@@ -16,13 +16,16 @@ function controlUI() {
   $('competition-submit').disabled=!allowed;
   for(const id of ['controller','policy'])$('demo-'+id).disabled=!allowed||!window.portalDemoAvailability?.includes(id);
   const index=state?.queue.findIndex(row=>row.owner===state.user?.id)??-1;
-  $('join-control').disabled=!state?.user?.member||allowed||index>=0;
+  $('join-control').disabled=!state?.user?.member;
+  $('join-control').hidden=allowed||index>=0;
+  $('leave-control').hidden=!(allowed||index>=0);
   $('leave-control').disabled=!state?.user||!(allowed||index>=0);
   $('leave-control').textContent=allowed?'End session':'Leave queue';
   $('keep-control').hidden=!allowed;
+  $('keep-control').textContent='I’m still here';
   $('google-signout').hidden=!user;
-  $('master-panel').hidden=!state?.manager;
-  $('access-toggle').hidden=!state?.manager;
+  $('master-panel').hidden=!state?.manager||(typeof activeView!=='undefined'&&activeView==='docs');
+  $('access-toggle').hidden=!state?.manager||(typeof activeView!=='undefined'&&activeView==='docs');
   $('google-signin').hidden=Boolean(user);
   $('account-name').hidden=!user;
   if(user)$('account-name').textContent=user.display_name?.trim()||user.email||'Signed in';
@@ -30,9 +33,11 @@ function controlUI() {
   if(state?.user&&!state.user.member)status='Queue access blocked';
   else if(allowed&&state.active){
     const elapsed=Math.max(0,(Date.now()-accessReceivedAt)/1000);
-    status='Your turn · '+timeLeft(state.active.remaining_seconds-elapsed)+' · idle '+timeLeft(state.active.idle_remaining_seconds-elapsed);
-  }else if(index>=0)status='Queue position '+(index+1);
+    status='Your turn · '+timeLeft(state.active.remaining_seconds-elapsed)+' left · ends after '+timeLeft(state.active.idle_remaining_seconds-elapsed)+' idle';
+  }else if(index>=0)status='Waiting · position '+(index+1);
   else if(state?.draining)status='Finishing previous run';
+  else if(!user)status='Sign in to take a turn';
+  else if(state?.active)status='Another user’s turn';
   accessText('control-status',status);
 }
 window.portalAccessChanged = controlUI;
@@ -40,7 +45,7 @@ window.portalAccessChanged = controlUI;
 function renderAccess(state) {
   accessState = state; accessReceivedAt = Date.now();
   accessServerOffset = state.server_time * 1000 - Date.now();
-  accessText('queue-summary','Queue · '+state.queue.length);
+  accessText('queue-summary',state.queue.length+' waiting');
   const list = $('control-queue'); list.replaceChildren();
   for (const row of state.queue) {
     const li = document.createElement('li');
@@ -138,6 +143,8 @@ async function signOutGoogle() {
 }
 $('google-signout').onclick = signOutGoogle;
 function clearPrivateViews(){
+  window.PortalRunViewer?.clear();
+  $('rig-status').hidden=true;
   $('result').open=false;$('result-body').textContent='Select a run to inspect its result.';
   $('manager-reviews').replaceChildren();$('competition-entries').replaceChildren();
   $('review-body').textContent='';$('review-dialog').close();$('approval-dialog').close();

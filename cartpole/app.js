@@ -48,6 +48,12 @@ function showView(view) {
   view = ({experiments:'experiment',live:'demo'})[view] || view;
   if (!['demo','docs','experiment','compete','data'].includes(view)) view = 'demo';
   activeView = view;
+  $('control-access').hidden = view === 'docs';
+  $('master-panel').open = false;
+  if(view==='docs'){ $('master-panel').hidden=true; $('access-toggle').hidden=true; }
+  else window.portalAccessChanged?.();
+  if (view !== 'data') window.TrialPlayback?.pause();
+  if (['demo','experiment'].includes(view)) $(view+'-disturbance-host').append($('disturbance-panel'));
   for (const panel of document.querySelectorAll('.view')) panel.hidden = panel.id !== 'view-' + view;
   for (const button of document.querySelectorAll('[data-view]')) {
     const selected = button.dataset.view === view;
@@ -62,7 +68,7 @@ function showView(view) {
     autoStartCamera(); pollRunClock();
   }
   if (window.portalPagesReady) {
-    if (view === 'experiment') pollDisturbance();
+    if (['demo','experiment'].includes(view)) pollDisturbance();
     if (view === 'compete') refreshCompetition();
     if (view === 'data') refreshOwnedData();
   }
@@ -161,10 +167,11 @@ function renderJobs() {
   }
   for (const job of past) {
     const row = runRow(job), actions = document.createElement('div'); actions.className = 'run-actions';
-    actions.append(action('View result', () => {
+    actions.append(action(hasRecording(job) ? 'View run' : 'View details', () => {
+      if (hasRecording(job)) window.PortalRunViewer.open(job);
       $('artifact-download').hidden = true;
       $('result-body').textContent = JSON.stringify(job, null, 2);
-      $('result').open = true; $('result').scrollIntoView({block:'nearest'});
+      $('result').open = !hasRecording(job); if (!hasRecording(job)) $('result').scrollIntoView({block:'nearest'});
     }));
     if (hasRecording(job)) actions.append(downloadButton(job));
     if (job.archive?.web_url) {
@@ -209,14 +216,14 @@ async function refreshRigStatus() {
   try {
     const status = await (await request('/api/rig-status', undefined, abort.signal)).json();
     if (token !== credential) return;
-    const fault = status.last_hardware_fault;
+    
     $('rig-status').hidden = !status.blocked;
-    $('rig-status').textContent = status.blocked ? 'Awaiting operator recovery · ' + status.reason : '';
+    $('rig-status').textContent = status.blocked ? 'Rig under maintenance.' : '';
     $('rig-status').classList.toggle('blocked', status.blocked);
   } catch (error) {
     if (token !== credential) return;
     $('rig-status').hidden = false; $('rig-status').textContent = 'Rig status unavailable. Retry shortly.';
-    $('rig-status').classList.remove('blocked');
+    $('rig-status').classList.add('blocked');
   } finally { clearTimeout(timeout); }
 }
 async function pollRigStatus() {
@@ -443,7 +450,7 @@ function renderDisturbance(){
 }
 async function pollDisturbance(){
  clearTimeout(disturbanceTimer);
- if(disturbancePolling||activeView!=='experiment'||document.hidden||!token||!identity)return;
+ if(disturbancePolling||!['demo','experiment'].includes(activeView)||document.hidden||!token||!identity)return;
  disturbancePolling=true;
  try{disturbanceState=await api('/api/disturbance');}
  catch(error){disturbanceState={ready:false,active:false,message:'Disturbance controls unavailable: '+error.message};}
