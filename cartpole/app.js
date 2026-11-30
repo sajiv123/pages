@@ -5,7 +5,9 @@ const apiOrigin = deployment.apiOrigin || '';
 const apiURL = path => apiOrigin + path;
 let token = sessionStorage.getItem('cartpole-token') || '';
 let approvalJob = null, identity = null;
-let jobs = [], reservations = [], config = {}, activeView = 'experiments';
+let jobs = [], config = {}, activeView = 'demo';
+let competitionEntries = [], driveState = null, dataPollTimer = null;
+function isLiveView() { return ['demo','experiment','compete'].includes(activeView); }
 let videoPlayer = null;
 let disturbanceTimer=null, disturbancePolling=false, disturbanceState=null, disturbanceSending=false;
 let rigStatusTimer = null, rigStatusPolling = false;
@@ -43,7 +45,8 @@ function action(label, handler, quiet = true) {
   return button;
 }
 function showView(view) {
-  if (!['experiments', 'docs', 'data'].includes(view)) view = 'experiments';
+  view = ({experiments:'experiment',live:'demo'})[view] || view;
+  if (!['demo','docs','experiment','compete','data'].includes(view)) view = 'demo';
   activeView = view;
   for (const panel of document.querySelectorAll('.view')) panel.hidden = panel.id !== 'view-' + view;
   for (const button of document.querySelectorAll('[data-view]')) {
@@ -51,9 +54,18 @@ function showView(view) {
     button.classList.toggle('active', selected);
     if (selected) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
   }
-  if (view !== 'experiments') pauseCamera();
-  else { autoStartCamera(); pollRunClock(); }
-  if (view === 'reservations' && token) refreshReservations();
+  document.title = 'Cartpole · ' + ({demo:'Demo',docs:'How it works',experiment:'Experiment',compete:'Compete',data:'Past data'})[view];
+  if (!isLiveView()) pauseCamera();
+  else {
+    const host = $(({demo:'demo-live',experiment:'experiment-live-host',compete:'compete-live'})[view]);
+    host.append($('live-lab'));
+    autoStartCamera(); pollRunClock();
+  }
+  if (window.portalPagesReady) {
+    if (view === 'experiment') pollDisturbance();
+    if (view === 'compete') refreshCompetition();
+    if (view === 'data') refreshOwnedData();
+  }
 }
 for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => { location.hash = button.dataset.view; };
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
@@ -82,8 +94,8 @@ function artifactInspection(job, artifact, bytes) {
   const metadata = artifact.inspection || artifact.metadata;
   return heading + (metadata ? '\n\n' + JSON.stringify(metadata, null, 2) : '\n\nDownload the submitted artifact to inspect its contents.');
 }
-function offerArtifactDownload(job, bytes) {
-  const button = $('artifact-download'); button.hidden = false;
+function offerArtifactDownload(job, bytes, buttonId = 'artifact-download') {
+  const button = $(buttonId); button.hidden = false;
   button.onclick = () => {
     const url = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
     const link = document.createElement('a'); link.href = url; link.download = job.filename;
@@ -115,7 +127,7 @@ function runRow(job) {
   }
   return row;
 }
-function hasRecording(job) { return job.result?.recording?.status === 'available'; }
+function hasRecording(job) { return ['available','drive'].includes(job.result?.recording?.status); }
 async function downloadRecording(job, button) {
   button.disabled = true;
   try {
@@ -134,37 +146,60 @@ function downloadButton(job) {
 }
 function renderJobs() {
   $('jobs').replaceChildren(); $('data-jobs').replaceChildren();
-  $('run-count').textContent = String(jobs.length); $('empty').hidden = jobs.length > 0;
-  $('data-empty').hidden = jobs.length > 0;
-  for (const job of jobs) {
-    const row = runRow(job), actions = document.createElement('div'); actions.className = 'run-actions';
-    actions.append(action('View details', () => { $('artifact-download').hidden = true; $('artifact-download').onclick = null; $('result-body').textContent = JSON.stringify(job, null, 2); $('result').open = true; $('result').scrollIntoView({block: 'nearest'}); }));
-    if (hasRecording(job)) actions.append(downloadButton(job));
-    if (identity?.role === 'submit' && ['awaiting_approval', 'pending', 'claimed', 'running'].includes(job.status)) {
-      const cancel = action(job.cancel_requested ? 'Stop requested' : 'Cancel run', async () => {
-        cancel.disabled = true;
-        try { await api('/api/jobs/' + job.id + '/cancel', {}); await refresh(); }
-        catch (error) { message(error.message); cancel.disabled = false; }
-      }); cancel.disabled = job.cancel_requested; actions.append(cancel);
-    }
-    if ((identity?.manager || identity?.role === 'operator') && job.status === 'awaiting_approval') {
-      actions.append(action('Inspect artifact', async () => {
-        try {
-          const artifact = await api('/api/jobs/' + job.id + '/artifact');
-          if (artifact.sha256 !== job.artifact) throw new Error('Artifact identity changed');
-          const bytes = Uint8Array.from(atob(artifact.artifact_base64 || artifact.source_base64), c => c.charCodeAt(0));
-          $('result-body').textContent = artifactInspection(job, artifact, bytes);
-          offerArtifactDownload(job, bytes);
-          $('result').open = true; $('result').scrollIntoView({block: 'nearest'});
-        } catch (error) { message(error.message); }
-      }), action('Approve physical run', () => openApproval(job), false));
-    }
-    row.append(actions); $('jobs').append(row);
-    const dataRow = runRow(job), dataActions = document.createElement('div'); dataActions.className = 'run-actions';
-    if (hasRecording(job)) dataActions.append(downloadButton(job));
-    else if(job.result?.recording?.status!=='offloaded') { const note = document.createElement('small'); note.textContent = ['succeeded', 'completed', 'failed', 'cancelled'].includes(job.status) ? 'No recorded bundle is attached to this run.' : 'Recording becomes available after execution.'; dataActions.append(note); }
-    dataRow.append(dataActions); $('data-jobs').append(dataRow);
+  const active = jobs.filter(job => ['awaiting_approval','pending','claimed','running'].includes(job.status));
+  const past = jobs.filter(job => ['succeeded','failed','cancelled'].includes(job.status));
+  $('run-count').textContent = String(active.length); $('empty').hidden = active.length > 0;
+  $('data-empty').hidden = past.length > 0;
+  $('data-empty-note').textContent=identity?'Completed runs and recordings appear here.':'Sign in to see your own data.';
+  for (const job of active) {
+    const row = runRow(job);
+    const cancel = action(job.cancel_requested ? 'Stop requested' : 'Cancel run', async () => {
+      cancel.disabled = true;
+      try { await api('/api/jobs/' + job.id + '/cancel', {}); await refreshOwnedData(); }
+      catch (error) { message(error.message); cancel.disabled = false; }
+    }); cancel.disabled = job.cancel_requested; row.append(cancel); $('jobs').append(row);
   }
+  for (const job of past) {
+    const row = runRow(job), actions = document.createElement('div'); actions.className = 'run-actions';
+    actions.append(action('View result', () => {
+      $('artifact-download').hidden = true;
+      $('result-body').textContent = JSON.stringify(job, null, 2);
+      $('result').open = true; $('result').scrollIntoView({block:'nearest'});
+    }));
+    if (hasRecording(job)) actions.append(downloadButton(job));
+    if (job.archive?.web_url) {
+      const link = document.createElement('a'); link.textContent = 'Open in Drive';
+      link.href = job.archive.web_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      link.className = 'button-link quiet compact'; actions.append(link);
+    }
+    const note = document.createElement('small');
+    note.textContent = job.archive?.status === 'uploaded' ? 'Saved to your private Google Drive.' :
+      job.archive?.status === 'error' ? 'Drive upload needs attention. Your local recording is retained.' :
+      hasRecording(job) ? 'Recording ready' : job.result?.recording?.status === 'offloaded' ? 'Archived off the rig' : 'No recording attached';
+    row.append(note,actions); $('data-jobs').append(row);
+  }
+}
+async function refreshReviews() {
+  const host=$('manager-reviews'); host.replaceChildren();
+  if (!identity?.manager) return;
+  try {
+    const data=await api('/api/manager/reviews');
+    if (!identity?.manager) return;
+    const title=document.createElement('h3');title.textContent='Pending physical uploads';host.append(title);
+    for (const job of data.jobs) {
+      const row=runRow(job);
+      row.append(action('Inspect artifact',async()=>{
+        try {
+          const artifact=await api('/api/jobs/'+job.id+'/artifact');
+          if(artifact.sha256!==job.artifact)throw Error('Artifact identity changed');
+          const bytes=Uint8Array.from(atob(artifact.artifact_base64||artifact.source_base64),c=>c.charCodeAt(0));
+          $('review-body').textContent=artifactInspection(job,artifact,bytes);
+          offerArtifactDownload(job,bytes,'review-download');$('review-dialog').showModal();
+        } catch(error){message(error.message);}
+      }),action('Approve physical run',()=>openApproval(job),false));host.append(row);
+    }
+    if(!data.jobs.length){const empty=document.createElement('p');empty.textContent='No uploads awaiting approval.';host.append(empty);}
+  } catch(error){host.textContent=error.message;}
 }
 async function refreshRigStatus() {
   const credential = token;
@@ -175,16 +210,12 @@ async function refreshRigStatus() {
     const status = await (await request('/api/rig-status', undefined, abort.signal)).json();
     if (token !== credential) return;
     const fault = status.last_hardware_fault;
-    const lead = status.blocked ? 'Awaiting operator recovery. ' + status.reason + '. Contact the rig operator; queued runs cannot start until recovery is confirmed.'
-      : status.active ? 'A run holds the rig. Waiting runs remain queued.'
-      : status.known ? 'No queue block recorded. Worker availability and live hardware readiness are not confirmed.'
-      : 'Rig has not registered with this queue. Worker availability is unknown.';
-    const detail = fault ? ` Last recorded fault: ${fault.name} (${fault.code}) — ${fault.description}.` : '';
-    $('rig-status').textContent = lead + detail + ` ${status.pending_count} physical runs pending; ${status.awaiting_approval_count} awaiting approval (${status.count_scope === 'all' ? 'all users' : 'your runs'}).`;
+    $('rig-status').hidden = !status.blocked;
+    $('rig-status').textContent = status.blocked ? 'Awaiting operator recovery · ' + status.reason : '';
     $('rig-status').classList.toggle('blocked', status.blocked);
   } catch (error) {
     if (token !== credential) return;
-    $('rig-status').textContent = 'Rig status unavailable. Queue blocking and hardware readiness could not be checked. Retry or contact the rig operator.';
+    $('rig-status').hidden = false; $('rig-status').textContent = 'Rig status unavailable. Retry shortly.';
     $('rig-status').classList.remove('blocked');
   } finally { clearTimeout(timeout); }
 }
@@ -205,9 +236,11 @@ async function refresh() {
     const data = await api('/api/jobs'); jobs = data.jobs;
     $('submission').hidden = identity.role !== 'submit';
     $('operator-upload-note').hidden = identity.role === 'submit';
-    $('connection').textContent = identity.manager ? 'Manager · signed in' : 'Signed in';
+    $('connection').textContent = identity.manager ? 'Manager' : 'Signed in';
+    $('account-name').textContent = identity.display_name?.trim() || identity.email || 'Signed in';
+    $('account-name').hidden = false;
     document.body.classList.add('connected');
-    renderJobs(); message('');
+    renderJobs(); message(''); refreshDrive(); refreshReviews(); refreshCompetition();
     try {
       config = await api('/api/config');
       $('recording').disabled = !config.recording_modes?.includes('detailed');
@@ -220,8 +253,7 @@ async function refresh() {
       pollAngles();
     } catch (error) {
       config = {}; $('recording').disabled = true; $('camera-error').textContent = 'Camera configuration is unavailable.';
-      $('reservation-status').textContent = 'Reservation configuration is unavailable. Restart the updated portal server.';
-      $('reservation-form').hidden = true;
+
     }
   } catch (error) { if (error.status === 401) window.portalLoginExpired?.(); $('connection').textContent = 'Connection needs attention'; document.body.classList.remove('connected'); message(error.message); }
 }
@@ -231,7 +263,6 @@ $('file').onchange = () => {
   $('file-label').textContent = file?.name || 'Choose a controller or policy';
   $('file-kind').textContent = file ? artifactFormat(file.name) || 'Unsupported file' : '.py / .zip / .json';
 };
-$('source').onchange = updateReservationAssignment;
 $('submission').onsubmit = async event => {
   event.preventDefault(); const file = $('file').files[0];
   $('upload').disabled = true;
@@ -239,7 +270,6 @@ $('submission').onsubmit = async event => {
     const artifact = await submissionArtifact(file);
     const body = {...artifact, filename: file.name, sensor_source: $('source').value, duration: Number($('duration').value), idempotency_key: crypto.randomUUID()};
     if (config.recording_modes?.includes($('recording').value)) body.recording = $('recording').value;
-    if (body.sensor_source !== 'simulation' && $('run-reservation').value) body.reservation_id = $('run-reservation').value;
     await api('/api/jobs', body); await refresh(); message('Experiment queued.');
   } catch (error) { message(error.message); }
   finally { $('upload').disabled = false; window.portalAccessChanged?.(); }
@@ -271,7 +301,7 @@ function pauseCamera() {
   $('camera-placeholder').hidden = false; $('camera-status').textContent = 'Camera paused';
 }
 async function cameraFrame(generation) {
-  if (!cameraRunning || generation !== cameraGeneration || activeView !== 'experiments' || document.hidden) return;
+  if (!cameraRunning || generation !== cameraGeneration || !isLiveView() || document.hidden) return;
   const image = $('camera-preview');
   let frameFailed = false;
   const failed = () => {
@@ -305,7 +335,7 @@ async function cameraFrame(generation) {
 
 }
 function autoStartCamera() {
-  if (activeView === 'experiments' && !document.hidden && (config.public_video || (identity && token)) && cameraAvailable() && !cameraRunning) startCamera();
+  if (isLiveView() && !document.hidden && (config.public_video || (identity && token)) && cameraAvailable() && !cameraRunning) startCamera();
 }
 function startCamera() {
   pauseCamera();
@@ -331,38 +361,6 @@ function updateReservationAssignment() {
   if ([...select.options].some(option => option.value === selected)) select.value = selected;
   $('reservation-assignment').hidden = true;
 }
-async function refreshReservations() {
-  try {
-    const data = await api('/api/reservations'); reservations = data.reservations;
-    $('reservation-form').hidden = !data.enabled || identity?.role !== 'submit';
-    $('reservation-status').textContent = !data.enabled ? 'Reservations are not enabled on this deployment. You can still submit individual runs.' : identity?.role !== 'submit' ? 'Reservations are enabled. Use a submitter credential to reserve a session.' : 'Reserve a 30-minute window. Overlapping sessions are not available.';
-    $('reservations').replaceChildren();
-    for (const reservation of reservations) {
-      const row = document.createElement('article'); row.className = 'run';
-      const title = document.createElement('strong'); title.textContent = new Date(reservation.starts_at * 1000).toLocaleString();
-      const details = document.createElement('small'); details.textContent = `${Math.round((reservation.ends_at - reservation.starts_at) / 60)} minutes · ${reservation.status} · ${reservation.owner}`;
-      row.append(title, details);
-      if (reservation.status !== 'cancelled' && reservation.ends_at > Date.now() / 1000 && (identity?.role === 'submit' && reservation.owner === identity?.principal)) {
-        const actions = document.createElement('div'); actions.className = 'run-actions';
-        actions.append(action('Cancel reservation', async () => { try { await api('/api/reservations/' + reservation.id + '/cancel', {}); await refreshReservations(); } catch (error) { $('reservation-message').textContent = error.message; } })); row.append(actions);
-      }
-      $('reservations').append(row);
-    }
-    if (!reservations.length) { const empty = document.createElement('p'); empty.className = 'muted'; empty.textContent = 'No sessions reserved yet.'; $('reservations').append(empty); }
-    updateReservationAssignment();
-  } catch (error) { $('reservation-status').textContent = error.message; $('reservation-form').hidden = true; }
-}
-$('refresh-reservations').onclick = refreshReservations;
-const nextStart = new Date(Date.now() + 60000); nextStart.setSeconds(0, 0);
-$('reservation-start').value = new Date(nextStart.getTime() - nextStart.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-$('reservation-form').onsubmit = async event => {
-  event.preventDefault(); const button = event.submitter; button.disabled = true;
-  try {
-    await api('/api/reservations', {rig: config.rig_id || 'cartpole', starts_at: new Date($('reservation-start').value).getTime() / 1000, duration_minutes: Number($('reservation-minutes').value)});
-    $('reservation-message').textContent = 'Session reserved.'; await refreshReservations();
-  } catch (error) { $('reservation-message').textContent = error.message; }
-  finally { button.disabled = false; }
-};
 async function refreshDemos() {
   try {
     const data = await api('/api/demos');
@@ -418,7 +416,7 @@ function renderAngleChart() {
 let angleTimer=null, anglePolling=false;
 async function pollAngles() {
   clearTimeout(angleTimer);
-  if(anglePolling || activeView!=='experiments' || document.hidden || (!config.public_video && (!token || !identity))) return;
+  if(anglePolling || !isLiveView() || document.hidden || (!config.public_video && (!token || !identity))) return;
   anglePolling=true;
   try { const data=await api('/api/angles'); drawAngle(data.encoder||{},data.now); }
   catch(error) {drawAngle({},null);}
@@ -440,12 +438,12 @@ function renderDisturbance(){
  $('disturbance-stop').disabled=window.portalCanControl===false||disturbanceSending||!state?.active||state.phase==='stopping';
  const patternLabel=({together:'Together',opposed:'Opposite directions',varied:'Varied motion'})[state?.pattern];
  $('disturbance-badge').textContent=state?.active ? (patternLabel?patternLabel+' · ':'')+ ({pending:'Requested',starting:'Starting',running:'Running',stopping:'Returning to midpoint'}[state.phase]||'Active') : 'Stopped';
- const phaseMessage={pending:'Request received. Waiting for confirmation.',starting:'Starting the disturbance with a smooth ramp.',running:'Disturbance is running continuously. Use Stop disturbance to return to midpoint.',stopping:'Returning both screws to midpoint. The physics controller continues.'}[state?.phase];
- $('disturbance-status').textContent=state?.error||phaseMessage||state?.message||'Start a physics trial and wait for steady balance. Vertical midpoint references are required.';
+ const phaseMessage={pending:'Request received. Waiting for confirmation.',starting:'Starting the disturbance with a smooth ramp.',running:'Disturbance is running continuously. Use Stop disturbance to return to midpoint.',stopping:'Returning both screws to midpoint. The controller continues.'}[state?.phase];
+ $('disturbance-status').textContent=state?.error||phaseMessage||state?.message||'Wait for steady balance during a physical experiment. Vertical midpoint references are required.';
 }
 async function pollDisturbance(){
  clearTimeout(disturbanceTimer);
- if(disturbancePolling||activeView!=='experiments'||document.hidden||!token||!identity)return;
+ if(disturbancePolling||activeView!=='experiment'||document.hidden||!token||!identity)return;
  disturbancePolling=true;
  try{disturbanceState=await api('/api/disturbance');}
  catch(error){disturbanceState={ready:false,active:false,message:'Disturbance controls unavailable: '+error.message};}
@@ -481,7 +479,8 @@ function renderRunClock(){
  $('run-clock-duration').textContent=' / '+clockTime(runClock.duration_s??(Number($('demo-duration').value)||30));
  $('run-clock-label').textContent=({idle:'Ready',running:'Run time',stopping:'Stopping',succeeded:'Complete',failed:'Run ended',cancelled:'Stopped',unavailable:'Clock unavailable'})[runClock.phase]||'Ready';
  $('run-clock').classList.toggle('running',running);
- if(running&&!document.hidden&&activeView==='experiments')runClockTick=setTimeout(renderRunClock,100);
+ $('stop-run').hidden = !running || !runClock.job_id || window.portalCanControl === false;
+ if(running&&!document.hidden&&isLiveView())runClockTick=setTimeout(renderRunClock,100);
 }
 function updateRunClock(value){
  if(!value||!['idle','running','stopping','succeeded','failed','cancelled','unavailable'].includes(value.phase)||
@@ -496,7 +495,7 @@ function resetRunClock(){
 }
 async function pollRunClock(){
  clearTimeout(runClockTimer);
- if(runClockPolling||identity?.role!=='submit'||!token||document.hidden||activeView!=='experiments')return;
+ if(runClockPolling||identity?.role!=='submit'||!token||document.hidden||!isLiveView())return;
  runClockPolling=true;
  const credential=token,abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),4000);
  try{
@@ -506,8 +505,77 @@ async function pollRunClock(){
   if(token===credential){runClock={...runClock,elapsed_s:clockElapsed(),phase:'unavailable'};renderRunClock();}
  }finally{
   clearTimeout(timeout);runClockPolling=false;
-  if(token&&identity?.role==='submit'&&!document.hidden&&activeView==='experiments')runClockTimer=setTimeout(pollRunClock,500);
+  if(token&&identity?.role==='submit'&&!document.hidden&&isLiveView())runClockTimer=setTimeout(pollRunClock,500);
  }
 }
 document.addEventListener('visibilitychange',()=>{renderRunClock();pollRunClock();});
 renderRunClock();
+
+$('review-close').onclick=()=>$('review-dialog').close();
+$('stop-run').onclick=async()=>{
+  if(!runClock.job_id)return;
+  try{await api('/api/jobs/'+runClock.job_id+'/cancel',{});await pollRunClock();await refreshOwnedData();}
+  catch(error){message(error.message);}
+};
+async function refreshOwnedData() {
+  if(!identity||!token){jobs=[];renderJobs();return;}
+  const credential=token;
+  try{const data=await api('/api/jobs');if(token!==credential)return;jobs=data.jobs;renderJobs();await refreshDrive();}
+  catch(error){message(error.message);}
+}
+async function refreshCompetition() {
+  try {
+    const data=await api('/api/competition/leaderboard');
+    const body=$('leaderboard');body.replaceChildren();
+    for(const entry of data.leaderboard){
+      const row=document.createElement('tr');
+      for(const value of [entry.rank,entry.display_name,entry.title,entry.score]){
+        const cell=document.createElement('td');cell.textContent=String(value);row.append(cell);
+      }body.append(row);
+    }
+    $('leaderboard-empty').hidden=Boolean(data.leaderboard.length);
+    competitionEntries=identity ? (await api('/api/competition/entries')).entries : [];
+    const own=$('competition-entries');own.replaceChildren();
+    for(const entry of competitionEntries){
+      const row=document.createElement('p');row.textContent=entry.title+' · '+entry.status.replaceAll('_',' ')+(entry.score===null?' · Awaiting grade':' · Score '+entry.score);own.append(row);
+    }
+  }catch(error){$('competition-status').textContent=error.message;}
+}
+$('refresh-leaderboard').onclick=refreshCompetition;
+$('competition-form').onsubmit=async event=>{
+  event.preventDefault();$('competition-submit').disabled=true;
+  try {
+    const file=$('competition-file').files[0],artifact=await submissionArtifact(file);
+    await api('/api/competition/entries',{...artifact,filename:file.name,sensor_source:'magnetic-step',duration:Number($('competition-duration').value),recording:'detailed',idempotency_key:crypto.randomUUID(),display_name:$('competition-name').value.trim(),title:$('competition-title').value.trim()});
+    $('competition-status').textContent='Competition run submitted. Awaiting manager approval.';
+    await refreshCompetition();await refreshOwnedData();
+  }catch(error){$('competition-status').textContent=error.message;}
+  finally{window.portalAccessChanged?.();}
+};
+async function refreshDrive() {
+  if(!identity){driveState=null;$('drive-status').textContent='Sign in to connect your private run archive.';$('drive-connect').disabled=true;$('drive-disconnect').hidden=true;$('drive-folder').hidden=true;return;}
+  try{
+    const credential=token,value=await api('/api/storage/drive');
+    if(token!==credential)return;driveState=value;
+    $('drive-connect').disabled=!driveState.available;
+    $('drive-connect').hidden=Boolean(driveState.connected);
+    $('drive-disconnect').hidden=!driveState.connected;
+    $('drive-status').textContent=driveState.connected ? (driveState.error||'Connected. Completed recordings upload automatically to your private Drive.') : driveState.available ? 'Connect your Google Drive to archive your recordings privately.' : 'Drive archiving is being configured.';
+    $('drive-folder').hidden=!driveState.folder_url;
+    if(driveState.folder_url)$('drive-folder').href=driveState.folder_url;
+  }catch(error){$('drive-status').textContent=error.message;}
+}
+$('drive-connect').onclick=async()=>{
+  try{const data=await api('/api/storage/drive/connect',{});location.assign(data.url);}
+  catch(error){$('drive-status').textContent=error.message;}
+};
+$('drive-disconnect').onclick=async()=>{
+  try{await api('/api/storage/drive/disconnect',{});await refreshDrive();}
+  catch(error){$('drive-status').textContent=error.message;}
+};
+async function pollOwnedData(){
+  clearTimeout(dataPollTimer);
+  if(identity&&!document.hidden){await refreshOwnedData();if(activeView==='compete')await refreshCompetition();}
+  dataPollTimer=setTimeout(pollOwnedData,10000);
+}
+window.portalPagesReady=true;

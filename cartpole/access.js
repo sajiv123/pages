@@ -9,38 +9,38 @@ function timeLeft(seconds) {
 }
 function controlUI() {
   if (!accessEnabled) return;
-  const state = accessState, allowed = Boolean(state?.can_control);
-  window.portalCanControl = allowed;
-  if (typeof renderDisturbance === 'function') renderDisturbance();
-  $('upload').disabled = !allowed;
-  for (const id of ['controller', 'policy']) $('demo-' + id).disabled = !allowed || !window.portalDemoAvailability?.includes(id);
-  $('join-control').disabled = !state?.user?.member || allowed || state.queue.some(row => row.owner === state.user.id);
-  $('leave-control').disabled = !state?.user || !(allowed || state.queue.some(row => row.owner === state.user.id));
-  $('keep-control').hidden = !allowed;
-  $('google-signout').hidden = !identity;
-  $('master-panel').hidden = !state?.manager;
-  $('access-toggle').hidden = !state?.manager;
-  $('google-signin').hidden = Boolean(identity);
-  if (state?.user) accessText('signin-status', 'Signed in as ' + state.user.email + (state.manager ? ' · Manager access' : '') + '.');
-  if (!state) {
-    accessText('control-status', 'Sign in with Google to join the queue. Video is open to everyone.');
-
-  } else if (!state.user?.member) {
-    accessText('control-status', 'Signed in as ' + (state.user?.email || 'a user') + '. Your queue access is blocked. Contact a manager.');
-  } else if (allowed && state.active) {
-    const elapsed = Math.max(0, (Date.now()-accessReceivedAt)/1000);
-    accessText('control-status', 'You have control · ' + timeLeft(state.active.remaining_seconds-elapsed) + ' remaining · idle timeout in ' + timeLeft(state.active.idle_remaining_seconds-elapsed) + '.');
-  } else if (state.draining) {
-    accessText('control-status', 'Waiting for the previous worker to stop before handing over control.');
-  } else {
-    accessText('control-status', state.active ? state.active.display_name + ' has control. Join the queue for your turn.' : 'The rig is available. Join the queue to start your session.');
-  }
+  const state=accessState,allowed=Boolean(state?.can_control),user=state?.user||identity;
+  window.portalCanControl=allowed;
+  if(typeof renderDisturbance==='function')renderDisturbance();
+  $('upload').disabled=!allowed;
+  $('competition-submit').disabled=!allowed;
+  for(const id of ['controller','policy'])$('demo-'+id).disabled=!allowed||!window.portalDemoAvailability?.includes(id);
+  const index=state?.queue.findIndex(row=>row.owner===state.user?.id)??-1;
+  $('join-control').disabled=!state?.user?.member||allowed||index>=0;
+  $('leave-control').disabled=!state?.user||!(allowed||index>=0);
+  $('leave-control').textContent=allowed?'End session':'Leave queue';
+  $('keep-control').hidden=!allowed;
+  $('google-signout').hidden=!user;
+  $('master-panel').hidden=!state?.manager;
+  $('access-toggle').hidden=!state?.manager;
+  $('google-signin').hidden=Boolean(user);
+  $('account-name').hidden=!user;
+  if(user)$('account-name').textContent=user.display_name?.trim()||user.email||'Signed in';
+  let status='';
+  if(state?.user&&!state.user.member)status='Queue access blocked';
+  else if(allowed&&state.active){
+    const elapsed=Math.max(0,(Date.now()-accessReceivedAt)/1000);
+    status='Your turn · '+timeLeft(state.active.remaining_seconds-elapsed)+' · idle '+timeLeft(state.active.idle_remaining_seconds-elapsed);
+  }else if(index>=0)status='Queue position '+(index+1);
+  else if(state?.draining)status='Finishing previous run';
+  accessText('control-status',status);
 }
 window.portalAccessChanged = controlUI;
 
 function renderAccess(state) {
   accessState = state; accessReceivedAt = Date.now();
   accessServerOffset = state.server_time * 1000 - Date.now();
+  accessText('queue-summary','Queue · '+state.queue.length);
   const list = $('control-queue'); list.replaceChildren();
   for (const row of state.queue) {
     const li = document.createElement('li');
@@ -59,7 +59,7 @@ function renderAccess(state) {
   if (!state.queue.length) {
     const li = document.createElement('li'); li.textContent = 'No one is waiting.'; list.append(li);
   }
-  if (state.manager) renderMaster(state);
+  if (state.manager) { renderMaster(state); if(typeof refreshReviews==='function')refreshReviews(); }
   controlUI();
 }
 
@@ -132,16 +132,23 @@ async function signOutGoogle() {
   jobs = []; renderJobs();
   $('connection').textContent = 'Watching live';
   document.body.classList.remove('connected');
+  clearPrivateViews();
   window.google?.accounts.id.disableAutoSelect();
   resetRunClock(); controlUI(); await prepareGoogle();
 }
 $('google-signout').onclick = signOutGoogle;
+function clearPrivateViews(){
+  $('result').open=false;$('result-body').textContent='Select a run to inspect its result.';
+  $('manager-reviews').replaceChildren();$('competition-entries').replaceChildren();
+  $('review-body').textContent='';$('review-dialog').close();$('approval-dialog').close();
+  if(typeof refreshDrive==='function')refreshDrive();
+}
 function clearGoogleLogin() {
   token = ''; identity = null; accessState = null;
   sessionStorage.removeItem('cartpole-token');
   jobs = []; renderJobs(); resetRunClock();
   document.body.classList.remove('connected');
-  controlUI();
+  clearPrivateViews(); controlUI();
 }
 window.portalLoginExpired = clearGoogleLogin;
 
@@ -149,7 +156,7 @@ async function receiveGoogle(response) {
   try {
     const result = await api('/api/auth/google', {credential:response.credential, nonce:googleNonce});
     token = result.token; sessionStorage.setItem('cartpole-token', token);
-    accessText('signin-status', 'Signed in. Join the queue when you are ready.');
+    accessText('signin-status', '');
     await refresh(); await pollAccess();
   } catch (error) { accessText('signin-status', error.message); $('signin-retry').hidden = false; await prepareGoogle(); }
 }
@@ -160,9 +167,9 @@ async function prepareGoogle() {
     googleNonce = (await api('/api/auth/challenge')).nonce;
     window.google.accounts.id.initialize({client_id:clientId, nonce:googleNonce, callback:receiveGoogle, auto_select:false});
     $('google-signin').replaceChildren();
-    window.google.accounts.id.renderButton($('google-signin'), {type:'standard', theme:'outline', size:'large', text:'signin_with'});
+    window.google.accounts.id.renderButton($('google-signin'), {type:'standard', theme:'outline', size:'medium', text:'signin_with'});
     $('signin-retry').hidden = true;
-    accessText('signin-status', identity ? 'Signed in. Join the queue when you are ready.' : 'Sign in with Google to join the queue.');
+    accessText('signin-status', '');
   } catch (error) { accessText('signin-status', 'Google sign-in is unavailable: ' + error.message); $('signin-retry').hidden = false; }
 }
 
@@ -192,7 +199,7 @@ async function loadGoogle() {
 async function bootAccess() {
   controlUI();
   $('signin-retry').hidden = true;
-  accessText('signin-status', 'Loading Google sign-in…');
+  accessText('signin-status', 'Loading sign-in…');
   // Authentication boot does not depend on camera/config requests succeeding.
   publicView().catch(error => { $('camera-error').textContent = error.message; });
   try {
@@ -202,6 +209,7 @@ async function bootAccess() {
     loadGoogle();
     if (token) await refresh();
     await pollAccess();
+    if(typeof pollOwnedData==='function')pollOwnedData();
   } catch (error) {
     accessText('signin-status', error.message + ' Retry when the connection is available.');
     $('signin-retry').hidden = false;
