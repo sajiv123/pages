@@ -75,7 +75,7 @@ function showView(view) {
 }
 for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => { location.hash = button.dataset.view; };
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
-showView(location.hash.slice(1));
+showView(location.hash.slice(1) || 'demo');
 $('access-toggle').onclick = () => { $('master-panel').open = true; $('master-panel').scrollIntoView({block:'center'}); };
 
 function artifactFormat(filename) {

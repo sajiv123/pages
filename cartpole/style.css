@@ -43,3 +43,11 @@ nav a[aria-current="page"]{color:var(--accent);font-weight:650;text-decoration:u
 @media(max-width:760px){.header-inner{padding:18px 18px 0}.header-top{align-items:flex-start;gap:14px}.site-header .brand{font-size:20px;gap:8px}.site-header .brand svg{width:28px;height:34px}.site-header .brand small{font-size:10px}.site-header .account-box{max-width:58%;gap:8px;justify-content:flex-end}.site-header .account-box strong{font-size:.85rem;max-width:100%}.site-header #google-signout{padding:5px 10px}.header-nav{margin-top:20px;gap:8px;flex-wrap:wrap}.header-nav nav{gap:0;flex-wrap:nowrap;width:100%;overflow-x:auto}.header-nav .nav-button{font-size:.8rem;padding:11px 10px;white-space:nowrap;flex-shrink:0}.header-nav .sidebar-access{font-size:.8rem}main{margin:0 auto;padding:0 18px}.compact-queue{padding:12px}.queue-label{width:100%}.compact-queue #control-status{order:0;width:auto;flex-basis:100%}.chart-grid{grid-template-columns:1fr}.plot{height:270px}}
 
 .management-panel:not([open]){display:none}.compact-queue #control-status:empty{display:none}@media(max-width:760px){.compact-queue .queue-label{width:auto}.compact-queue #queue-details{margin-left:auto}}
+
+/* Demo: camera first, then disturbances inside the same bench card. */
+#view-demo #experiment-live{background:var(--white);border:1px solid var(--line);border-radius:12px;padding:24px;margin-bottom:24px}
+#view-demo #demo-disturbance-host .disturbance-panel{background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;padding:22px 0 0;margin:22px 0 0}
+#view-demo #demo-disturbance-host .disturbance-panel .eyebrow{display:none}
+#view-demo #demo-disturbance-host .disturbance-panel h2{margin:0}
+#view-demo #experiment-live #camera-error:empty{display:none}
+@media(max-width:760px){#view-demo #experiment-live{padding:16px}#view-demo #demo-disturbance-host .disturbance-panel{margin-top:18px;padding-top:18px}}
