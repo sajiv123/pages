@@ -115,7 +115,6 @@ $('keep-control').onclick = () => accessAction('/api/control/activity');
 
 async function publicView() {
   config = await api('/api/config');
-  $('camera-start').disabled = !cameraAvailable();
   autoStartCamera(); pollAngles();
 }
 async function signOutGoogle() {

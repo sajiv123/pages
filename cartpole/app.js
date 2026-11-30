@@ -209,7 +209,6 @@ async function refresh() {
       config = await api('/api/config');
       $('recording').disabled = !config.recording_modes?.includes('detailed');
       $('recording-status').textContent = $('recording').disabled ? 'This backend supports its default trace only; detailed recording requires an API and worker update.' : 'Detailed collection is bounded and depends on the worker’s configured sources.';
-      $('camera-start').disabled = !cameraAvailable();
       autoStartCamera();
       await refreshDemos();
       window.portalAccessChanged?.();
@@ -218,7 +217,6 @@ async function refresh() {
       pollAngles();
     } catch (error) {
       config = {}; $('recording').disabled = true; $('camera-error').textContent = 'Camera configuration is unavailable.';
-      $('camera-start').disabled = true;
       $('reservation-status').textContent = 'Reservation configuration is unavailable. Restart the updated portal server.';
       $('reservation-form').hidden = true;
     }
@@ -236,7 +234,7 @@ $('forget').onclick = () => {
   $('result-body').textContent = 'Select a run to inspect its result.'; $('result').open = false;
   $('reservation-form').hidden = true; $('reservation-status').textContent = 'Connect to check reservation availability.';
   $('reservation-assignment').hidden = true; drawAngle({}, null);
-  $('camera-start').disabled = true; $('submission').hidden = false; $('operator-upload-note').hidden = true;
+  $('submission').hidden = false; $('operator-upload-note').hidden = true;
   message(''); $('access-panel').open = true;
 };
 $('refresh').onclick = refresh; $('refresh-data').onclick = refresh;
@@ -296,7 +294,12 @@ $('credential-file').onchange = async () => {
   } catch (error) { message(error.message); }
 };
 
+function setCameraLive(live) {
+  const indicator = $('camera-live');
+  if (indicator && indicator.hidden !== !live) indicator.hidden = !live;
+}
 function pauseCamera() {
+  setCameraLive(false);
   videoPlayer?.stop(); cameraAbort?.abort(); cameraAbort = null;
   if (cameraBlob) URL.revokeObjectURL(cameraBlob); cameraBlob = null;
   $('camera-video').hidden = true;
@@ -313,14 +316,14 @@ async function cameraFrame(generation) {
     if (generation !== cameraGeneration || frameFailed) return;
     frameFailed = true;
     clearTimeout(cameraWatchdog); image.hidden = true; $('camera-placeholder').hidden = false;
-    $('camera-status').textContent = 'Camera unavailable';
+    setCameraLive(false); $('camera-status').textContent = 'Camera unavailable';
     $('camera-error').textContent = 'Cannot reach the camera preview. Check the camera service, tunnel, and configured source.';
     cameraTimer = setTimeout(() => cameraFrame(generation), 3000);
   };
   image.onload = () => {
     if (generation !== cameraGeneration) return;
     clearTimeout(cameraWatchdog); image.hidden = false; $('camera-placeholder').hidden = true;
-    $('camera-status').textContent = 'Sampled JPEG preview';
+    setCameraLive(true); $('camera-status').textContent = 'Sampled JPEG preview';
     cameraTimer = setTimeout(() => cameraFrame(generation), 250);
   };
   image.onerror = failed;
@@ -348,16 +351,14 @@ function startCamera() {
     if (!cameraAvailable()) throw new Error('The camera is unavailable.');
     cameraRunning = true; $('camera-error').textContent = '';
     if (!videoPlayer) videoPlayer = new PortalVideo($('camera-video'), {
-      status: status => { $('camera-status').textContent = status; $('camera-placeholder').hidden = !$('camera-video').hidden; },
-      frame: () => { $('camera-video').hidden = false; $('camera-preview').hidden = true; $('camera-placeholder').hidden = true; $('camera-status').textContent = 'Live video'; $('camera-error').textContent = ''; },
-      fallback: reason => { if (!cameraRunning) return; $('camera-video').hidden = true; $('camera-error').textContent = reason; cameraFrame(cameraGeneration); },
+      status: status => { setCameraLive(false); $('camera-status').textContent = status; $('camera-placeholder').hidden = !$('camera-video').hidden; },
+      frame: () => { setCameraLive(true); $('camera-video').hidden = false; $('camera-preview').hidden = true; $('camera-placeholder').hidden = true; $('camera-status').textContent = 'Live video'; $('camera-error').textContent = ''; },
+      fallback: reason => { if (!cameraRunning) return; setCameraLive(false); $('camera-video').hidden = true; $('camera-error').textContent = reason; cameraFrame(cameraGeneration); },
     });
     videoPlayer.start(token, apiURL('/api/video'), 'h264');
   } catch (error) { $('camera-error').textContent = error.message; }
 };
-$('camera-start').onclick = startCamera;
-$('camera-stop').onclick = pauseCamera;
-document.addEventListener('visibilitychange', () => { if (document.hidden) pauseCamera(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseCamera(); else autoStartCamera(); });
 
 function updateReservationAssignment() {
   const select = $('run-reservation'), selected = select.value;
@@ -405,7 +406,6 @@ if (!deployment.hosted) fetch(apiURL('/api/dev-info'), {redirect: 'error'}).then
     $('dev-preview').hidden = false; $('dev-access').hidden = false; $('environment').textContent = 'Local development';
   }
 }).catch(() => {});
-$('camera-start').disabled = true;
 if (token) refresh();
 
 async function refreshDemos() {
