@@ -53,3 +53,5 @@ nav a[aria-current="page"]{color:var(--accent);font-weight:650;text-decoration:u
 @media(max-width:760px){#view-demo #experiment-live{padding:16px}#view-demo #demo-disturbance-host .disturbance-panel{margin-top:18px;padding-top:18px}}
 
 .manager-controls{padding:8px 0 22px;border-bottom:1px solid var(--line);margin-bottom:20px}.manager-actions{display:flex;flex-wrap:wrap;gap:10px}.manager-controls h3{margin:12px 0}.manager-controls .muted{max-width:80ch}.manager-maintenance{border-top:1px solid var(--line);margin-top:20px;padding-top:6px}
+
+#demo-status.demo-error{color:#8f331d;font-weight:600}#demo-retry{justify-self:start}

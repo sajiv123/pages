@@ -9,6 +9,8 @@ let jobs = [], config = {}, activeView = 'demo';
 let competitionEntries = [], driveState = null, dataPollTimer = null;
 function isLiveView() { return ['demo','experiment','compete'].includes(activeView); }
 let videoPlayer = null;
+let demoCatalogLoading=false, demoCatalogRetryAt=0;
+window.portalDemoSubmitting=false;
 let disturbanceTimer=null, disturbancePolling=false, disturbanceState=null, disturbanceSending=false;
 let rigStatusTimer = null, rigStatusPolling = false;
 let runClock={job_id:null,phase:'idle',elapsed_s:0,duration_s:null}, runClockAnchor=0;
@@ -252,6 +254,7 @@ async function pollRigStatus() {
 async function refresh() {
   try {
     identity = await api('/api/me');
+    refreshDemos();
     pollRigStatus();
     const data = await api('/api/jobs'); jobs = data.jobs;
     $('submission').hidden = identity.role !== 'submit';
@@ -382,8 +385,15 @@ function updateReservationAssignment() {
   $('reservation-assignment').hidden = true;
 }
 async function refreshDemos() {
+  if(demoCatalogLoading||!token||Date.now()<demoCatalogRetryAt)return;
+  demoCatalogLoading=true;
+  $('demo-status').classList.remove('demo-error');
+  if(window.portalDemoAvailability===undefined)$('demo-status').textContent='Loading demo controls…';
+  const credential=token;
   try {
     const data = await api('/api/demos');
+    if(credential!==token)return;
+    window.portalDemoCatalogError='';$('demo-retry').hidden=true;
     window.portalDemoAvailability = data.demos.filter(d => d.available).map(d => d.id);
     for (const id of ['controller','policy']) $('demo-' + id).disabled = !data.demos.some(d => d.id === id && d.available);
     $('demo-status').textContent = data.auto_approve === false ? 'Physical demos require operator approval.' : 'Demos use the selected trial duration and save a detailed recording.';
@@ -391,18 +401,30 @@ async function refreshDemos() {
     $('policy-demo-details').textContent = policyDemo?.description || '';
     $('policy-demo-details').hidden = !policyDemo?.description;
   } catch (error) {
+    if(credential!==token)return;
+    window.portalDemoAvailability=undefined;window.portalDemoCatalogError=error.message;demoCatalogRetryAt=Date.now()+5000;
     for (const id of ['controller','policy']) $('demo-' + id).disabled = true;
-    $('demo-status').textContent = 'Demos unavailable: ' + error.message;
-  }
+    $('demo-status').classList.add('demo-error');
+    $('demo-status').textContent = 'Demo controls could not load: ' + error.message;
+    $('demo-retry').hidden=false;
+  } finally {demoCatalogLoading=false;window.portalAccessChanged?.();}
 }
+window.portalEnsureDemos=()=>{if(window.portalDemoAvailability===undefined)refreshDemos();};
+$('demo-retry').onclick=()=>{demoCatalogRetryAt=0;refreshDemos();};
 for (const id of ['controller','policy']) $('demo-' + id).onclick = async () => {
-  const button = $('demo-' + id); button.disabled = true;
+  if(window.portalDemoSubmitting)return;
+  window.portalDemoSubmitting=true;
+  for(const name of ['controller','policy'])$('demo-'+name).disabled=true;
+  const button = $('demo-' + id);
+  $('demo-status').classList.remove('demo-error');
+  $('demo-status').textContent='Submitting '+(id==='controller'?'physics controller':'policy')+'…';
   try {
     const job = await api('/api/demos/' + id + '/run', {idempotency_key: 'demo-' + id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2), duration:Number($('demo-duration').value)});
+    $('demo-status').textContent='Demo submitted. Waiting for the rig…';
     await refresh();
     $('demo-status').textContent = 'Demo queued · ' + job.id + ' · ' + (job.status || 'pending').replaceAll('_', ' ') + '.';
-  } catch (error) { $('demo-status').textContent = error.message; }
-  finally { button.disabled = !identity; window.portalAccessChanged?.(); }
+  } catch (error) { $('demo-status').textContent = error.message; $('demo-status').classList.add('demo-error'); }
+  finally { window.portalDemoSubmitting=false;button.disabled = !identity;window.portalAccessChanged?.(); }
 };
 const angleDisplay = {encoder:{},now:null};
 function drawAngle(source, now) {

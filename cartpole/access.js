@@ -15,7 +15,11 @@ function controlUI() {
   if(typeof renderDisturbance==='function')renderDisturbance();
   $('upload').disabled=!allowed;
   $('competition-submit').disabled=!allowed;
-  for(const id of ['controller','policy'])$('demo-'+id).disabled=!allowed||!window.portalDemoAvailability?.includes(id);
+  for(const id of ['controller','policy']){
+    const button=$('demo-'+id);button.disabled=Boolean(window.portalDemoSubmitting)||!allowed||!window.portalDemoAvailability?.includes(id);
+    button.title=window.portalDemoSubmitting?'Submitting demo':!allowed?'Join the queue and wait for your turn':window.portalDemoAvailability===undefined?'Loading demo controls':!window.portalDemoAvailability.includes(id)?'This demo is unavailable':'';
+  }
+  if(user&&typeof window.portalEnsureDemos==='function')window.portalEnsureDemos();
   const index=state?.queue.findIndex(row=>row.owner===state.user?.id)??-1;
   $('join-control').disabled=!state?.user?.member||Boolean(state?.control_paused);
   $('join-control').hidden=allowed||index>=0;
@@ -40,6 +44,7 @@ function controlUI() {
   else if(state?.draining)status='Finishing previous run';
   else if(!user)status='Sign in to take a turn';
   else if(state?.active)status='Another user’s turn';
+  else if(user)status='Join queue to start a run';
   accessText('control-status',status);
 }
 window.portalAccessChanged = controlUI;
@@ -181,6 +186,8 @@ async function signOutGoogle() {
 $('google-signout').onclick = signOutGoogle;
 function clearPrivateViews(){
   window.PortalRunViewer?.clear();
+  window.portalDemoAvailability=undefined;window.portalDemoCatalogError='';
+  $('demo-retry').hidden=true;
   $('rig-status').hidden=true;
   $('result').open=false;$('result-body').textContent='Select a run to inspect its result.';
   $('manager-reviews').replaceChildren();$('competition-entries').replaceChildren();
