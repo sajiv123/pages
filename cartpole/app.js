@@ -81,10 +81,10 @@ function action(label, handler, quiet = true) {
 function showView(view) {
   view = ({experiments:'experiment',live:'demo'})[view] || view;
   if (temporarilyHiddenViews.has(view)) { view='demo';location.hash='#demo'; }
-  if (!['demo','docs','experiment','compete','data'].includes(view)) view = 'demo';
+  if (!['demo','docs','experiment','compete','data','analytics'].includes(view)) view = 'demo';
   activeView = view;
   $('encoder-feedback-panel').hidden=view!=='experiment';
-  $('control-access').hidden = view === 'docs';
+  $('control-access').hidden = ['docs','analytics'].includes(view);
   $('master-panel').open = false;
   if(view==='docs'){ $('master-panel').hidden=true; $('access-toggle').hidden=true; }
   else window.portalAccessChanged?.();
@@ -96,7 +96,7 @@ function showView(view) {
     button.classList.toggle('active', selected);
     if (selected) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
   }
-  document.title = 'Cartpole · ' + ({demo:'Demo',docs:'How it works',experiment:'Experiment',compete:'Compete',data:'Past data'})[view];
+  document.title = 'Cartpole · ' + ({demo:'Demo',docs:'How it works',experiment:'Experiment',compete:'Compete',data:'Past data',analytics:'Analytics'})[view];
   if (!isLiveView()) pauseCamera();
   else {
     const host = $(({demo:'demo-live',experiment:'experiment-live-host',compete:'compete-live'})[view]);
@@ -107,10 +107,11 @@ function showView(view) {
     if (['demo','experiment'].includes(view)) pollDisturbance();
     if (view === 'compete') refreshCompetition();
     if (view === 'data') refreshOwnedData();
+    if (view === 'analytics') window.portalRefreshAnalytics?.();
   }
 }
 for (const button of document.querySelectorAll('[data-view]')) {
-  button.hidden=temporarilyHiddenViews.has(button.dataset.view);button.disabled=button.hidden;
+  button.hidden=temporarilyHiddenViews.has(button.dataset.view)||button.dataset.view==='analytics';button.disabled=button.hidden;
   button.onclick = () => { location.hash = button.dataset.view; };
 }
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
@@ -662,3 +663,92 @@ async function pollOwnedData(){
   dataPollTimer=setTimeout(pollOwnedData,10000);
 }
 window.portalPagesReady=true;
+
+// Manager analytics uses a separate read-only collector; no control heartbeats.
+let analyticsAllowed=false,analyticsReport=null,analyticsPending=false,analyticsTimer=null,analyticsGeneration=0;
+let presenceTimer=null,presenceAt=0,presenceView='',presenceCredential='',presencePending=false;
+function analyticsMinutes(value){return (Math.max(0,Number(value)||0)/60).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
+function analyticsTable(id,rows){
+  const table=$(id);table.replaceChildren();
+  for(const values of rows){const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=String(value??'—');tr.append(td);}table.append(tr);}
+}
+function clearAnalytics(){
+  analyticsGeneration++;analyticsReport=null;analyticsAllowed=false;clearTimeout(analyticsTimer);
+  $('analytics-content').hidden=true;$('analytics-export').disabled=true;$('analytics-totals').disabled=true;$('analytics-nav').hidden=true;$('analytics-nav').disabled=true;
+  for(const id of ['users','logins','sessions','online','runtime','runs'])$('analytics-'+id).textContent='—';
+  for(const id of ['daily','outcomes','durations','types','people','control-sessions'])$('analytics-'+id).replaceChildren();
+  $('analytics-status').textContent='Sign in with a manager account to view analytics.';
+}
+window.portalClearAnalytics=clearAnalytics;
+function renderAnalytics(data){
+  analyticsReport=data;const s=data.summary;
+  for(const [id,value] of Object.entries({users:s.users,logins:s.logins,sessions:s.control_sessions,online:s.online_users,runtime:analyticsMinutes(s.rig_enabled_seconds)+' min',runs:s.physical_requests}))$('analytics-'+id).textContent=String(value);
+  $('analytics-run-summary').textContent=s.physical_runs_measured+' with measured motion · '+s.active_runs+' currently executing';
+  $('analytics-coverage').textContent=s.pending_log_files?'Backfilling historical feedback: '+s.pending_log_files+' log files remaining.':s.feedback_logs+' feedback logs measured. '+s.unmeasured_requests+' ended requests have no recoverable runtime; they are excluded from the measured total.';
+  $('analytics-history-note').textContent=s.legacy_requests+' historical/operator requests · '+s.simulation_requests+' simulation requests. Simulations add no physical runtime.';
+  $('analytics-signed-in').textContent=s.signed_in_accounts+' accounts have an unexpired Google sign-in. '+s.never_executed+' requests were canceled before execution. Requested slots total '+analyticsMinutes(s.requested_seconds)+' min; measured trial motor time is '+analyticsMinutes(s.trial_seconds)+' min.';
+  const outcomes=$('analytics-outcomes');outcomes.replaceChildren();
+  for(const [status,count] of Object.entries(s.status_counts)){if(!count)continue;const row=document.createElement('p');row.className='analytics-outcome';const name=document.createElement('span'),number=document.createElement('strong');name.textContent=status.replaceAll('_',' ');number.textContent=count;row.append(name,number);outcomes.append(row);}
+  analyticsTable('analytics-durations',data.durations.map(row=>[row.seconds,row.requests,analyticsMinutes(row.measured_seconds)]));
+  analyticsTable('analytics-types',data.run_types.map(row=>[row.type,row.requests,analyticsMinutes(row.measured_seconds)]));
+  analyticsTable('analytics-people',data.users.map(row=>[row.name+' · '+row.email,row.logins,row.sessions,row.physical_requests,analyticsMinutes(row.measured_seconds),row.online?'Active now':'Not recently seen']));
+  analyticsTable('analytics-control-sessions',data.sessions.map(row=>[row.name,new Date(row.started*1000).toLocaleString(undefined,{timeZone:data.timezone}),analyticsMinutes(row.seconds),row.reason]));
+  const chart=$('analytics-daily');chart.replaceChildren();const maximum=Math.max(1,...data.daily.map(row=>Math.max(row.logins,row.requests)));
+  for(const row of data.daily){
+    const day=document.createElement('div');day.className='analytics-day';day.title=row.date+': '+row.logins+' sign-ins, '+row.requests+' physical requests';day.setAttribute('aria-label',day.title);
+    const bars=document.createElement('div');bars.className='analytics-bars';
+    for(const [key,kind] of [['logins','signins'],['requests','trials']]){const bar=document.createElement('span');bar.className=kind;bar.style.height=(row[key]/maximum*100)+'%';bars.append(bar);}
+    const label=document.createElement('small');label.textContent=row.date.slice(5);day.append(bars,label);chart.append(day);
+  }
+  $('analytics-export').disabled=false;$('analytics-totals').disabled=false;
+  $('analytics-status').textContent='Updated '+new Date(data.data_updated_at*1000).toLocaleTimeString()+' · totals use all available portal history. Daily chart: '+data.days+' days.';
+}
+async function refreshAnalytics(){
+  clearTimeout(analyticsTimer);
+  if(analyticsPending||!analyticsAllowed||!token||activeView!=='analytics'||document.hidden)return;
+  analyticsPending=true;const credential=token,ticket=analyticsGeneration;
+  $('analytics-status').textContent=analyticsReport?'Refreshing analytics…':'Loading analytics…';
+  try{const data=await api('/api/analytics?days='+Number($('analytics-days').value||30));if(credential!==token||ticket!==analyticsGeneration)return;renderAnalytics(data);}
+  catch(error){if(credential!==token||ticket!==analyticsGeneration)return;if([401,403].includes(error.status))clearAnalytics();$('analytics-status').textContent=error.message;}
+  finally{analyticsPending=false;if(analyticsAllowed&&activeView==='analytics'&&!document.hidden)analyticsTimer=setTimeout(refreshAnalytics,30000);}
+}
+window.portalRefreshAnalytics=refreshAnalytics;
+async function sendAnalyticsPresence(){
+  if(presencePending)return;
+  clearTimeout(presenceTimer);
+  if(token&&identity&&!document.hidden&&(!presenceAt||Date.now()-presenceAt>=60000||presenceView!==activeView||presenceCredential!==token)){
+    presencePending=true;presenceAt=Date.now();presenceView=activeView;presenceCredential=token;
+    try{
+      let tab=sessionStorage.getItem('cartpole-presence-tab');if(!tab){tab=crypto.randomUUID();sessionStorage.setItem('cartpole-presence-tab',tab);}
+      await api('/api/analytics/presence',{tab,view:activeView});
+    }catch(error){/* Presence failure never affects hardware authority or login. */}
+    finally{presencePending=false;}
+  }
+  if(token&&identity)presenceTimer=setTimeout(sendAnalyticsPresence,60000);
+  else{presenceAt=0;presenceCredential='';presenceView='';}
+}
+window.portalAnalyticsChanged=allowed=>{
+  if(!allowed){if(analyticsAllowed)clearAnalytics();return;}
+  analyticsAllowed=true;$('analytics-nav').hidden=false;$('analytics-nav').disabled=false;$('analytics-content').hidden=false;
+  if(activeView==='analytics'&&!analyticsReport&&!analyticsPending)refreshAnalytics();
+  sendAnalyticsPresence();
+};
+$('analytics-refresh').onclick=refreshAnalytics;$('analytics-days').onchange=refreshAnalytics;
+$('analytics-export').onclick=()=>{
+  if(!analyticsReport||!analyticsAllowed)return;
+  const rows=[['date_pacific','google_signins','control_sessions','physical_requests','measured_trial_minutes','active_signed_in_users'],...analyticsReport.daily.map(r=>[r.date,r.logins,r.sessions,r.requests,(r.run_seconds/60).toFixed(4),r.active_users])];
+  const blob=new Blob([rows.map(row=>row.join(',')).join('\n')+'\n'],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='cartpole-analytics-'+analyticsReport.days+'-days.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+window.addEventListener('hashchange',()=>{sendAnalyticsPresence();if(activeView==='analytics')refreshAnalytics();else clearTimeout(analyticsTimer);});
+document.addEventListener('visibilitychange',()=>{sendAnalyticsPresence();if(!document.hidden&&activeView==='analytics')refreshAnalytics();});
+// The access module calls this for every signed-in account, including viewers.
+window.portalPresenceChanged=sendAnalyticsPresence;
+
+$('analytics-totals').onclick=()=>{
+  if(!analyticsReport||!analyticsAllowed)return;
+  const s=analyticsReport.summary;
+  const fields=['users','logins','control_sessions','physical_requests','physical_runs_measured','unmeasured_requests','feedback_logs'];
+  const header=['exported_at_utc',...fields,'measured_motor_minutes_lower_bound','measured_trial_minutes_lower_bound','requested_minutes_not_actual'];
+  const values=[new Date().toISOString(),...fields.map(k=>s[k]),(s.rig_enabled_seconds/60).toFixed(6),(s.trial_seconds/60).toFixed(6),(s.requested_seconds/60).toFixed(6)];
+  const url=URL.createObjectURL(new Blob([header.join(',')+'\n'+values.join(',')+'\n'],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='cartpole-lifetime-totals.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};

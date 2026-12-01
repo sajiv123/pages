@@ -12,6 +12,8 @@ function controlUI() {
   if (!accessEnabled) return;
   const state=accessState,allowed=Boolean(state?.can_control),user=state?.user||identity;
   window.portalCanControl=allowed;
+  window.portalAnalyticsChanged?.(Boolean(state?.manager));
+  window.portalPresenceChanged?.();
   if(typeof renderDisturbance==='function')renderDisturbance();
   $('upload').disabled=!allowed;
   $('competition-submit').disabled=!allowed;
@@ -187,6 +189,7 @@ async function signOutGoogle() {
 }
 $('google-signout').onclick = signOutGoogle;
 function clearPrivateViews(){
+  window.portalClearAnalytics?.();
   window.PortalRunViewer?.clear();
   window.portalDemoAvailability=undefined;window.portalDemoCatalogError='';
   $('demo-retry').hidden=true;
