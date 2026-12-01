@@ -708,7 +708,7 @@ async function refreshAnalytics(){
   if(analyticsPending||!analyticsAllowed||!token||activeView!=='analytics'||document.hidden)return;
   analyticsPending=true;const credential=token,ticket=analyticsGeneration;
   $('analytics-status').textContent=analyticsReport?'Refreshing analytics…':'Loading analytics…';
-  try{const data=await api('/api/analytics?days='+Number($('analytics-days').value||30));if(credential!==token||ticket!==analyticsGeneration)return;renderAnalytics(data);}
+  try{const data=await api('/api/analytics/?days='+Number($('analytics-days').value||30));if(credential!==token||ticket!==analyticsGeneration)return;renderAnalytics(data);}
   catch(error){if(credential!==token||ticket!==analyticsGeneration)return;if([401,403].includes(error.status))clearAnalytics();$('analytics-status').textContent=error.message;}
   finally{analyticsPending=false;if(analyticsAllowed&&activeView==='analytics'&&!document.hidden)analyticsTimer=setTimeout(refreshAnalytics,30000);}
 }
