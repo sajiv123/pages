@@ -1,5 +1,6 @@
 'use strict';
 let accessEnabled = true, accessState = null, accessTimer = null, accessPolling = false;
+let managerHardware = null, managerHardwarePolling = false, publicVideoTimer=null;
 let googleNonce = '', lastActivitySent = 0, accessServerOffset = 0, accessReceivedAt = 0;
 
 function accessText(id, text) { $(id).textContent = text; }
@@ -16,7 +17,7 @@ function controlUI() {
   $('competition-submit').disabled=!allowed;
   for(const id of ['controller','policy'])$('demo-'+id).disabled=!allowed||!window.portalDemoAvailability?.includes(id);
   const index=state?.queue.findIndex(row=>row.owner===state.user?.id)??-1;
-  $('join-control').disabled=!state?.user?.member;
+  $('join-control').disabled=!state?.user?.member||Boolean(state?.control_paused);
   $('join-control').hidden=allowed||index>=0;
   $('leave-control').hidden=!(allowed||index>=0);
   $('leave-control').disabled=!state?.user||!(allowed||index>=0);
@@ -30,7 +31,8 @@ function controlUI() {
   $('account-name').hidden=!user;
   if(user)$('account-name').textContent=user.display_name?.trim()||user.email||'Signed in';
   let status='';
-  if(state?.user&&!state.user.member)status='Queue access blocked';
+  if(state?.control_paused)status='System paused by manager';
+  else if(state?.user&&!state.user.member)status='Queue access blocked';
   else if(allowed&&state.active){
     const elapsed=Math.max(0,(Date.now()-accessReceivedAt)/1000);
     status='Your turn · '+timeLeft(state.active.remaining_seconds-elapsed)+' left · ends after '+timeLeft(state.active.idle_remaining_seconds-elapsed)+' idle';
@@ -64,11 +66,16 @@ function renderAccess(state) {
   if (!state.queue.length) {
     const li = document.createElement('li'); li.textContent = 'No one is waiting.'; list.append(li);
   }
-  if (state.manager) { renderMaster(state); if(typeof refreshReviews==='function')refreshReviews(); }
+  if(typeof updateVideoPause==='function')updateVideoPause(state.video_paused);
+  if (state.manager) { renderMaster(state);refreshManagerHardware(); if(typeof refreshReviews==='function')refreshReviews(); }
   controlUI();
 }
 
 function renderMaster(state) {
+  $('manager-pause-system').textContent=state.control_paused?'Resume system':'Pause system';
+  $('manager-pause-video').textContent=state.video_paused?'Resume video':'Pause video';
+  $('manager-system-status').textContent=(state.control_paused?'System paused. New turns are blocked; active work is stopping.':'Queue open.')+' '+(state.video_paused?'Public video paused.':'Public video on.');
+  renderHardwareControls();
   const users = $('master-users'); users.replaceChildren();
   if (state.active) {
     const active = document.createElement('p');
@@ -127,8 +134,38 @@ $('keep-control').onclick = () => accessAction('/api/control/activity');
 
 async function publicView() {
   config = await api('/api/config');
-  autoStartCamera(); pollAngles();
+  updateVideoPause(config.video_paused); pollAngles();
 }
+async function pollPublicVideo(){
+  clearTimeout(publicVideoTimer);
+  try{await publicView();}catch(error){}
+  publicVideoTimer=setTimeout(pollPublicVideo,5000);
+}
+function renderHardwareControls(){
+  const disabled=!accessState?.control_paused||!managerHardware||managerHardware.busy||managerHardware.active_job;
+  for(const id of ['manager-reference','manager-home','manager-recover'])$(id).disabled=disabled;
+  if(!managerHardware)return;
+  const latest=managerHardware.operations[0];
+  const label={'capture-hanging':'Hanging reference',home:'Cart homing',recover:'Rig recovery'}[latest?.kind]||'Maintenance';
+  $('manager-hardware-status').textContent=managerHardware.active_job?'Waiting for the hardware run to stop.':latest?(label+' · '+latest.status+(latest.error?' · '+latest.error:'')):'Ready for a maintenance action.';
+}
+async function refreshManagerHardware(){
+  if(managerHardwarePolling)return;managerHardwarePolling=true;const credential=token;
+  try{const state=await api('/api/master/hardware');if(credential!==token)return;managerHardware=state;renderHardwareControls();}
+  catch(error){if(credential===token)$('manager-hardware-status').textContent=error.message;}
+  finally{managerHardwarePolling=false;}
+}
+async function runManagerHardware(kind){
+  const prompt=({'capture-hanging':'Save the current stationary pole position as hanging? Let the pole hang fully down before continuing.',home:'Run physical cart homing? The cart will travel to the rail switches and return to center.',recover:'Check readiness and clear maintenance? The system stays paused until you resume it.'})[kind];
+  if(!window.confirm(prompt))return;
+  try{managerHardware=await api('/api/master/hardware',{kind,confirmed:true});renderHardwareControls();}
+  catch(error){$('manager-hardware-status').textContent=error.message;}
+}
+$('manager-reference').onclick=()=>runManagerHardware('capture-hanging');
+$('manager-home').onclick=()=>runManagerHardware('home');
+$('manager-recover').onclick=()=>runManagerHardware('recover');
+$('manager-pause-system').onclick=()=>accessAction('/api/master/settings',{control_paused:!accessState?.control_paused});
+$('manager-pause-video').onclick=()=>accessAction('/api/master/settings',{video_paused:!accessState?.video_paused});
 async function signOutGoogle() {
   try { if (token) await api('/api/auth/logout', {}); }
   catch (error) { accessText('signin-status', 'Signed out of this tab. The server session will expire if the connection is unavailable.'); }
@@ -148,6 +185,7 @@ function clearPrivateViews(){
   $('result').open=false;$('result-body').textContent='Select a run to inspect its result.';
   $('manager-reviews').replaceChildren();$('competition-entries').replaceChildren();
   $('review-body').textContent='';$('review-dialog').close();$('approval-dialog').close();
+  managerHardware=null;$('manager-hardware-status').textContent='';
   if(typeof refreshDrive==='function')refreshDrive();
 }
 function clearGoogleLogin() {
@@ -208,7 +246,7 @@ async function bootAccess() {
   $('signin-retry').hidden = true;
   accessText('signin-status', 'Loading sign-in…');
   // Authentication boot does not depend on camera/config requests succeeding.
-  publicView().catch(error => { $('camera-error').textContent = error.message; });
+  pollPublicVideo();
   try {
     const settings = await api('/api/auth/config');
     if (!settings.enabled || !settings.google_client_id) throw new Error('Google sign-in is not configured on the portal server.');

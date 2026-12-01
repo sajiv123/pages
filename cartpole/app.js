@@ -13,7 +13,20 @@ let disturbanceTimer=null, disturbancePolling=false, disturbanceState=null, dist
 let rigStatusTimer = null, rigStatusPolling = false;
 let runClock={job_id:null,phase:'idle',elapsed_s:0,duration_s:null}, runClockAnchor=0;
 let runClockTimer=null, runClockTick=null, runClockPolling=false;
-function cameraAvailable() { return Boolean(config.camera_url && config.camera_available !== false); }
+function updateVideoPause(paused) {
+  config.video_paused=Boolean(paused);
+  if(paused){
+    pauseCamera();$('camera-status').textContent='Video paused';
+    $('camera-placeholder-title').textContent='Live video paused';
+    $('camera-placeholder-note').textContent='A manager has paused public streaming.';
+    $('camera-error').textContent='';
+  } else {
+    $('camera-placeholder-title').textContent='Connecting to the camera';
+    $('camera-placeholder-note').textContent='The live feed starts automatically.';
+    autoStartCamera();
+  }
+}
+function cameraAvailable() { return Boolean(config.camera_url && config.camera_available !== false && !config.video_paused); }
 let cameraBlob = null, cameraAbort = null;
 let cameraRunning = false, cameraTimer = null, cameraWatchdog = null, cameraGeneration = 0;
 
@@ -374,6 +387,9 @@ async function refreshDemos() {
     window.portalDemoAvailability = data.demos.filter(d => d.available).map(d => d.id);
     for (const id of ['controller','policy']) $('demo-' + id).disabled = !data.demos.some(d => d.id === id && d.available);
     $('demo-status').textContent = data.auto_approve === false ? 'Physical demos require operator approval.' : 'Demos use the selected trial duration and save a detailed recording.';
+    const policyDemo = data.demos.find(d => d.id === 'policy');
+    $('policy-demo-details').textContent = policyDemo?.description || '';
+    $('policy-demo-details').hidden = !policyDemo?.description;
   } catch (error) {
     for (const id of ['controller','policy']) $('demo-' + id).disabled = true;
     $('demo-status').textContent = 'Demos unavailable: ' + error.message;
