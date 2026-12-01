@@ -7,6 +7,11 @@ let token = sessionStorage.getItem('cartpole-token') || '';
 let approvalJob = null, identity = null;
 let jobs = [], config = {}, activeView = 'demo';
 let competitionEntries = [], driveState = null, dataPollTimer = null;
+const temporarilyHiddenViews = new Set(['docs','compete']);
+const activeJobStatuses = ['awaiting_approval','pending','claimed','running'];
+const finishedJobStatuses = ['succeeded','failed','cancelled'];
+let submittedDemoId = null;
+let ownedJobsReady = false;
 function isLiveView() { return ['demo','experiment','compete'].includes(activeView); }
 let videoPlayer = null;
 let demoCatalogLoading=false, demoCatalogRetryAt=0;
@@ -15,6 +20,20 @@ let disturbanceTimer=null, disturbancePolling=false, disturbanceState=null, dist
 let rigStatusTimer = null, rigStatusPolling = false;
 let runClock={job_id:null,phase:'idle',elapsed_s:0,duration_s:null}, runClockAnchor=0;
 let runClockTimer=null, runClockTick=null, runClockPolling=false;
+function demoIsBusy() {
+  return Boolean(submittedDemoId) || jobs.some(job => activeJobStatuses.includes(job.status) &&
+    !(job.id === runClock.job_id && finishedJobStatuses.includes(runClock.phase))) ||
+    ['running','stopping'].includes(runClock.phase);
+}
+function renderDemoControls() {
+  const submitting=Boolean(window.portalDemoSubmitting),busy=demoIsBusy(),allowed=window.portalCanControl!==false;
+  for(const id of ['controller','policy']) {
+    const button=$('demo-'+id),available=window.portalDemoAvailability?.includes(id);
+    button.disabled=id==='policy'||submitting||busy||!ownedJobsReady||!allowed||!available;
+    button.title=id==='policy'?'The policy demo is temporarily disabled.':submitting?'Submitting demo':busy?'Wait for the current run to finish':!allowed?'Join the queue and wait for your turn':!ownedJobsReady?'Checking current runs':window.portalDemoAvailability===undefined?'Loading demo controls':!available?'This demo is unavailable':'';
+  }
+}
+window.portalRenderDemoControls=renderDemoControls;
 function updateVideoPause(paused) {
   config.video_paused=Boolean(paused);
   if(paused){
@@ -61,6 +80,7 @@ function action(label, handler, quiet = true) {
 }
 function showView(view) {
   view = ({experiments:'experiment',live:'demo'})[view] || view;
+  if (temporarilyHiddenViews.has(view)) { view='demo';location.hash='#demo'; }
   if (!['demo','docs','experiment','compete','data'].includes(view)) view = 'demo';
   activeView = view;
   $('control-access').hidden = view === 'docs';
@@ -88,7 +108,10 @@ function showView(view) {
     if (view === 'data') refreshOwnedData();
   }
 }
-for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => { location.hash = button.dataset.view; };
+for (const button of document.querySelectorAll('[data-view]')) {
+  button.hidden=temporarilyHiddenViews.has(button.dataset.view);button.disabled=button.hidden;
+  button.onclick = () => { location.hash = button.dataset.view; };
+}
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
 showView(location.hash.slice(1) || 'demo');
 $('access-toggle').onclick = () => { $('master-panel').open = true; $('master-panel').scrollIntoView({block:'center'}); };
@@ -166,6 +189,9 @@ function downloadButton(job) {
   return button;
 }
 function renderJobs() {
+  if(!identity||!token)ownedJobsReady=false;
+  if(!identity||!token||jobs.some(job=>job.id===submittedDemoId&&finishedJobStatuses.includes(job.status)))submittedDemoId=null;
+  renderDemoControls();
   $('jobs').replaceChildren(); $('data-jobs').replaceChildren();
   const active = jobs.filter(job => ['awaiting_approval','pending','claimed','running'].includes(job.status));
   const past = jobs.filter(job => ['succeeded','failed','cancelled'].includes(job.status));
@@ -264,9 +290,10 @@ async function pollRigStatus() {
 async function refresh() {
   try {
     identity = await api('/api/me');
+    ownedJobsReady=false;renderDemoControls();
     refreshDemos();
     pollRigStatus();
-    const data = await api('/api/jobs'); jobs = data.jobs;
+    const data = await api('/api/jobs'); jobs = data.jobs;ownedJobsReady=true;renderDemoControls();
     $('submission').hidden = identity.role !== 'submit';
     $('operator-upload-note').hidden = identity.role === 'submit';
     $('connection').textContent = identity.manager ? 'Manager' : 'Signed in';
@@ -405,11 +432,7 @@ async function refreshDemos() {
     if(credential!==token)return;
     window.portalDemoCatalogError='';$('demo-retry').hidden=true;
     window.portalDemoAvailability = data.demos.filter(d => d.available).map(d => d.id);
-    for (const id of ['controller','policy']) $('demo-' + id).disabled = !data.demos.some(d => d.id === id && d.available);
-    $('demo-status').textContent = data.auto_approve === false ? 'Physical demos require operator approval.' : 'Demos use the selected trial duration and save a detailed recording.';
-    const policyDemo = data.demos.find(d => d.id === 'policy');
-    $('policy-demo-details').textContent = policyDemo?.description || '';
-    $('policy-demo-details').hidden = !policyDemo?.description;
+    if(!window.portalDemoSubmitting&&!demoIsBusy())$('demo-status').textContent='';
   } catch (error) {
     if(credential!==token)return;
     window.portalDemoAvailability=undefined;window.portalDemoCatalogError=error.message;demoCatalogRetryAt=Date.now()+5000;
@@ -417,24 +440,24 @@ async function refreshDemos() {
     $('demo-status').classList.add('demo-error');
     $('demo-status').textContent = 'Demo controls could not load: ' + error.message;
     $('demo-retry').hidden=false;
-  } finally {demoCatalogLoading=false;window.portalAccessChanged?.();}
+  } finally {demoCatalogLoading=false;renderDemoControls();window.portalAccessChanged?.();}
 }
 window.portalEnsureDemos=()=>{if(window.portalDemoAvailability===undefined)refreshDemos();};
 $('demo-retry').onclick=()=>{demoCatalogRetryAt=0;refreshDemos();};
 for (const id of ['controller','policy']) $('demo-' + id).onclick = async () => {
-  if(window.portalDemoSubmitting)return;
+  if(id==='policy'||window.portalDemoSubmitting||demoIsBusy()||!ownedJobsReady||window.portalCanControl===false)return;
   window.portalDemoSubmitting=true;
   for(const name of ['controller','policy'])$('demo-'+name).disabled=true;
-  const button = $('demo-' + id);
   $('demo-status').classList.remove('demo-error');
   $('demo-status').textContent='Submitting '+(id==='controller'?'physics controller':'policy')+'…';
   try {
     const job = await api('/api/demos/' + id + '/run', {idempotency_key: 'demo-' + id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2), duration:Number($('demo-duration').value)});
+    submittedDemoId=finishedJobStatuses.includes(job.status)?null:job.id;
     $('demo-status').textContent='Demo submitted. Waiting for the rig…';
     await refresh();
-    $('demo-status').textContent = 'Demo queued · ' + job.id + ' · ' + (job.status || 'pending').replaceAll('_', ' ') + '.';
+    $('demo-status').textContent = 'Demo queued.';
   } catch (error) { $('demo-status').textContent = error.message; $('demo-status').classList.add('demo-error'); }
-  finally { window.portalDemoSubmitting=false;button.disabled = !identity;window.portalAccessChanged?.(); }
+  finally { window.portalDemoSubmitting=false;renderDemoControls();window.portalAccessChanged?.(); }
 };
 const angleDisplay = {encoder:{},now:null};
 function drawAngle(source, now) {
@@ -493,15 +516,15 @@ function renderDisturbance(){
  $('disturbance-stop').disabled=window.portalCanControl===false||disturbanceSending||!state?.active||state.phase==='stopping';
  const patternLabel=({together:'Together',opposed:'Opposite directions',varied:'Varied motion'})[state?.pattern];
  $('disturbance-badge').textContent=state?.active ? (patternLabel?patternLabel+' · ':'')+ ({pending:'Requested',starting:'Starting',running:'Running',stopping:'Returning to midpoint'}[state.phase]||'Active') : 'Stopped';
- const phaseMessage={pending:'Request received. Waiting for confirmation.',starting:'Starting the disturbance with a smooth ramp.',running:'Disturbance is running continuously. Use Stop disturbance to return to midpoint.',stopping:'Returning both screws to midpoint. The controller continues.'}[state?.phase];
- $('disturbance-status').textContent=state?.error||phaseMessage||state?.message||'Wait for steady balance during a physical experiment. Vertical midpoint references are required.';
+ const phaseMessage={pending:'Requested.',starting:'Starting…',running:'Running.',stopping:'Stopping…'}[state?.phase];
+ $('disturbance-status').textContent=state?.error||phaseMessage||'';
 }
 async function pollDisturbance(){
  clearTimeout(disturbanceTimer);
  if(disturbancePolling||!['demo','experiment'].includes(activeView)||document.hidden||!token||!identity)return;
  disturbancePolling=true;
  try{disturbanceState=await api('/api/disturbance');}
- catch(error){disturbanceState={ready:false,active:false,message:'Disturbance controls unavailable: '+error.message};}
+ catch(error){disturbanceState={ready:false,active:false,error:'Disturbance controls unavailable: '+error.message};}
  finally{disturbancePolling=false;renderDisturbance();disturbanceTimer=setTimeout(pollDisturbance,500);}
 }
 async function applyDisturbance(pattern){
@@ -510,7 +533,7 @@ async function applyDisturbance(pattern){
  try{
   await api('/api/jobs/'+encodeURIComponent(disturbanceState.job_id)+'/disturbance',{pattern,request_id:crypto.randomUUID()});
   await pollDisturbance();
- }catch(error){disturbanceState={...disturbanceState,message:error.message};}
+ }catch(error){disturbanceState={...disturbanceState,error:error.message};}
  finally{disturbanceSending=false;renderDisturbance();}
 }
 for(const pattern of ['together','opposed','varied','stop'])$('disturbance-'+pattern).onclick=()=>applyDisturbance(pattern);
@@ -542,11 +565,13 @@ function updateRunClock(value){
     !Number.isFinite(value.elapsed_s)||value.elapsed_s<0||
     (value.duration_s!==null&&(!Number.isFinite(value.duration_s)||value.duration_s<=0)))throw Error('Invalid run clock');
  const elapsed=value.job_id&&value.job_id===runClock.job_id&&['running','stopping'].includes(value.phase)&&['running','stopping'].includes(runClock.phase) ? Math.max(value.elapsed_s,clockElapsed()) : value.elapsed_s;
- runClock={...value,elapsed_s:elapsed};runClockAnchor=performance.now();renderRunClock();
+ runClock={...value,elapsed_s:elapsed};runClockAnchor=performance.now();
+ if(value.job_id===submittedDemoId&&finishedJobStatuses.includes(value.phase))submittedDemoId=null;
+ renderDemoControls();renderRunClock();
 }
 function resetRunClock(){
  clearTimeout(runClockTimer);clearTimeout(runClockTick);
- runClock={job_id:null,phase:'idle',elapsed_s:0,duration_s:null};runClockAnchor=performance.now();renderRunClock();
+ runClock={job_id:null,phase:'idle',elapsed_s:0,duration_s:null};runClockAnchor=performance.now();renderDemoControls();renderRunClock();
 }
 async function pollRunClock(){
  clearTimeout(runClockTimer);
@@ -575,10 +600,11 @@ $('stop-run').onclick=async()=>{
 async function refreshOwnedData() {
   if(!identity||!token){jobs=[];renderJobs();return;}
   const credential=token;
-  try{const data=await api('/api/jobs');if(token!==credential)return;jobs=data.jobs;renderJobs();await refreshDrive();}
+  try{const data=await api('/api/jobs');if(token!==credential)return;jobs=data.jobs;ownedJobsReady=true;renderJobs();await refreshDrive();}
   catch(error){message(error.message);}
 }
 async function refreshCompetition() {
+  if(temporarilyHiddenViews.has('compete'))return;
   try {
     const data=await api('/api/competition/leaderboard');
     const body=$('leaderboard');body.replaceChildren();
