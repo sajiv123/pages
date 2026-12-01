@@ -189,6 +189,16 @@ function renderJobs() {
       $('result').open = !hasRecording(job); if (!hasRecording(job)) $('result').scrollIntoView({block:'nearest'});
     }));
     if (hasRecording(job)) actions.append(downloadButton(job));
+    const remove=action('Delete run',async()=>{
+      if(!window.confirm('Delete this past run and its recording? Local recordings will be removed after processing finishes. Its Google Drive archive will be moved to Trash. Any competition entry will be withdrawn.'))return;
+      remove.disabled=true;
+      try{
+        const result=await api('/api/jobs/'+job.id+'/delete',{confirmed:true});
+        window.PortalRunViewer.clear();$('result-body').textContent='';$('result').open=false;
+        await refreshOwnedData();await refreshCompetition();
+        message(result.cleanup_pending?'Run removed. Recording deletion will finish after processing.':'Run deleted.');
+      }catch(error){message(error.message);remove.disabled=false;}
+    });remove.classList.add('quiet');actions.append(remove);
     if (job.archive?.web_url) {
       const link = document.createElement('a'); link.textContent = 'Open in Drive';
       link.href = job.archive.web_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -606,6 +616,7 @@ async function refreshDrive() {
     $('drive-connect').hidden=Boolean(driveState.connected);
     $('drive-disconnect').hidden=!driveState.connected;
     $('drive-status').textContent=driveState.connected ? (driveState.error||'Connected. Completed recordings upload automatically to your private Drive.') : driveState.available ? 'Connect your Google Drive to archive your recordings privately.' : 'Drive archiving is being configured.';
+    if(driveState.pending_deletions)$('drive-status').textContent+=' '+(driveState.deletion_error||`${driveState.pending_deletions} recording deletion(s) waiting for processing to finish.`);
     $('drive-folder').hidden=!driveState.folder_url;
     if(driveState.folder_url)$('drive-folder').href=driveState.folder_url;
   }catch(error){$('drive-status').textContent=error.message;}
