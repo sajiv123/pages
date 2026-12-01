@@ -44,9 +44,9 @@ function controlUI() {
     status='Your turn · '+timeLeft(state.active.remaining_seconds-elapsed)+' left · ends after '+timeLeft(state.active.idle_remaining_seconds-elapsed)+' idle';
   }else if(index>=0)status='Waiting · position '+(index+1);
   else if(state?.draining)status='Finishing previous run';
-  else if(!user)status='Sign in to take a turn';
+  else if(!user)status='';
   else if(state?.active)status='Another user’s turn';
-  else if(user)status='Join queue to start a run';
+
   accessText('control-status',status);
 }
 window.portalAccessChanged = controlUI;

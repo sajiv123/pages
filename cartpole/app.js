@@ -83,6 +83,7 @@ function showView(view) {
   if (temporarilyHiddenViews.has(view)) { view='demo';location.hash='#demo'; }
   if (!['demo','docs','experiment','compete','data'].includes(view)) view = 'demo';
   activeView = view;
+  $('encoder-feedback-panel').hidden=view!=='experiment';
   $('control-access').hidden = view === 'docs';
   $('master-panel').open = false;
   if(view==='docs'){ $('master-panel').hidden=true; $('access-toggle').hidden=true; }
@@ -494,11 +495,11 @@ function renderAngleChart() {
 let angleTimer=null, anglePolling=false;
 async function pollAngles() {
   clearTimeout(angleTimer);
-  if(anglePolling || !isLiveView() || document.hidden || (!config.public_video && (!token || !identity))) return;
+  if(anglePolling || activeView!=='experiment' || document.hidden || (!config.public_video && (!token || !identity))) return;
   anglePolling=true;
   try { const data=await api('/api/angles'); drawAngle(data.encoder||{},data.now); }
   catch(error) {drawAngle({},null);}
-  finally {anglePolling=false;angleTimer=setTimeout(pollAngles,1000);}
+  finally {anglePolling=false;if(activeView==='experiment'&&!document.hidden)angleTimer=setTimeout(pollAngles,1000);}
 }
 window.addEventListener('hashchange', pollAngles);
 document.addEventListener('visibilitychange', pollAngles);
@@ -514,7 +515,7 @@ function renderDisturbance(){
   button.classList.toggle('selected',Boolean(state?.active&&state.pattern===pattern));
  }
  $('disturbance-stop').disabled=window.portalCanControl===false||disturbanceSending||!state?.active||state.phase==='stopping';
- const patternLabel=({together:'Together',opposed:'Opposite directions',varied:'Varied motion'})[state?.pattern];
+ const patternLabel=({together:'Vertical oscillation',opposed:'Angled oscillation',varied:'Random'})[state?.pattern];
  $('disturbance-badge').textContent=state?.active ? (patternLabel?patternLabel+' · ':'')+ ({pending:'Requested',starting:'Starting',running:'Running',stopping:'Returning to midpoint'}[state.phase]||'Active') : 'Stopped';
  const phaseMessage={pending:'Requested.',starting:'Starting…',running:'Running.',stopping:'Stopping…'}[state?.phase];
  $('disturbance-status').textContent=state?.error||phaseMessage||'';
