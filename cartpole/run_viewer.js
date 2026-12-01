@@ -23,8 +23,8 @@
   async function open(job){
     clear();const ticket=generation,credential=token;
     $('run-viewer').hidden=false;$('run-viewer-title').textContent=job.filename;
-    $('viewer-status').textContent='Loading recording…';$('run-viewer').scrollIntoView({block:'start',behavior:'smooth'});
-    const abort=new AbortController();controller=abort;const timeout=setTimeout(()=>abort.abort(),60000);
+    $('viewer-status').textContent=job.result?.recording?.status==='drive'?'Loading recording from Google Drive…':'Loading recording…';$('run-viewer').scrollIntoView({block:'start',behavior:'smooth'});
+    const abort=new AbortController();controller=abort;const timeout=setTimeout(()=>abort.abort(),180000);
     const nodes=Object.fromEntries(plots.map(id=>[id,$(id)]));
     try{
       const [data,Plotly]=await Promise.all([request('/api/jobs/'+encodeURIComponent(job.id)+'/preview',undefined,abort.signal).then(r=>r.json()),plotly()]);
