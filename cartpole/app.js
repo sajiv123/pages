@@ -39,7 +39,7 @@ function updateVideoPause(paused) {
   if(paused){
     pauseCamera();$('camera-status').textContent='Video paused';
     $('camera-placeholder-title').textContent='Live video paused';
-    $('camera-placeholder-note').textContent='A manager has paused public streaming.';
+    $('camera-placeholder-note').textContent='A manager has paused streaming.';
     $('camera-error').textContent='';
   } else {
     $('camera-placeholder-title').textContent='Connecting to the camera';
@@ -47,7 +47,7 @@ function updateVideoPause(paused) {
     autoStartCamera();
   }
 }
-function cameraAvailable() { return Boolean(config.camera_url && config.camera_available !== false && !config.video_paused); }
+function cameraAvailable() { return Boolean(identity?.manager && token && config.camera_url && config.camera_available !== false && !config.video_paused); }
 let cameraBlob = null, cameraAbort = null;
 let cameraRunning = false, cameraTimer = null, cameraWatchdog = null, cameraGeneration = 0;
 
@@ -396,8 +396,16 @@ async function cameraFrame(generation) {
   } catch (error) { if (generation === cameraGeneration) failed(); }
 
 }
+function updateCameraAccess() {
+  if(!identity?.manager || !token){
+    pauseCamera();$('camera-placeholder-title').textContent='Manager-only live view';
+    $('camera-placeholder-note').textContent='Sign in with a manager account to view the camera.';
+    $('camera-status').textContent='Manager access required';$('camera-error').textContent='';
+  } else autoStartCamera();
+}
+window.portalCameraAccessChanged=updateCameraAccess;
 function autoStartCamera() {
-  if (isLiveView() && !document.hidden && (config.public_video || (identity && token)) && cameraAvailable() && !cameraRunning) startCamera();
+  if (isLiveView() && !document.hidden && (identity?.manager && token) && cameraAvailable() && !cameraRunning) startCamera();
 }
 function startCamera() {
   pauseCamera();
