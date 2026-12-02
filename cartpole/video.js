@@ -35,7 +35,7 @@
       this.stop(); this.token = token; this.url = url; this.frames = 0;
       if (format === 'mjpeg') { this.connectMjpeg(this.generation); return; }
       if (!('VideoDecoder' in window) || !('EncodedVideoChunk' in window)) {
-        this.callbacks.fallback?.('This browser does not support H.264 WebCodecs. Showing sampled JPEG preview.'); return;
+        this.callbacks.fallback?.('No video frames received'); return;
       }
       this.connect(this.generation);
     }
@@ -47,7 +47,7 @@
       const watchdog = setInterval(() => {
         if (generation === this.generation && performance.now() - lastFrame > 7000) {
           if (this.frames) this.retryVideo('mjpeg');
-          else { this.stop(); this.callbacks.fallback?.('No webcam frames received. Showing sampled JPEG preview.'); }
+          else { this.stop(); this.callbacks.fallback?.('No video frames received'); }
         }
       }, 1000);
       this.watchdog = watchdog;
@@ -76,7 +76,7 @@
       finally {
         clearInterval(watchdog); controller.abort(); if (reader) void reader.cancel().catch(() => {});
         if (generation === this.generation) {
-          if (!received && !this.frames) this.callbacks.fallback?.((failure?.message || 'No webcam frames received') + '. Showing sampled JPEG preview.');
+          if (!received && !this.frames) this.callbacks.fallback?.('No video frames received');
           else { this.callbacks.status?.('Reconnecting webcam'); this.reconnectTimer=setTimeout(() => this.connectMjpeg(generation),750); }
         }
       }
@@ -111,7 +111,7 @@
           if (generation === this.generation && performance.now() - lastFrame > 7000) {
             failure = Error('No video frames received');
             if (this.frames) this.retryVideo('h264');
-            else { this.stop(); this.callbacks.fallback?.(failure.message + '. Showing sampled JPEG preview.'); }
+            else { this.stop(); this.callbacks.fallback?.('No video frames received'); }
           }
         }, 1000);
         this.watchdog = watchdog;
@@ -149,13 +149,13 @@
         clearInterval(watchdog);
         if (generation === this.generation) cancelAnimationFrame(this.paintRequest);
         controller.abort();
-        // Network cancellation must not hold decoder cleanup or preview fallback.
+        // Network cancellation must not hold decoder cleanup or the unavailable state.
         if (reader) void reader.cancel().catch(() => {});
         if (decoder && decoder.state !== 'closed') decoder.close();
         if (generation === this.generation && this.latest) { this.latest.close(); this.latest = null; }
         if (generation === this.generation) {
           if (received === 0 && this.frames === 0) {
-            this.callbacks.fallback?.((failure?.message || 'No video frames received') + '. Showing sampled JPEG preview.');
+            this.callbacks.fallback?.('No video frames received');
           } else {
             this.callbacks.status?.('Reconnecting video');
             this.reconnectTimer = setTimeout(() => this.connect(generation), 750);

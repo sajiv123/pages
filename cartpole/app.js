@@ -48,8 +48,7 @@ function updateVideoPause(paused) {
   }
 }
 function cameraAvailable() { return Boolean(identity?.manager && token && config.camera_url && config.camera_available !== false && !config.video_paused); }
-let cameraBlob = null, cameraAbort = null;
-let cameraRunning = false, cameraTimer = null, cameraWatchdog = null, cameraGeneration = 0;
+let cameraRunning = false;
 
 async function request(path, body, signal) {
   const response = await fetch(apiURL(path), {
@@ -354,47 +353,19 @@ function setCameraLive(live) {
 }
 function pauseCamera() {
   setCameraLive(false);
-  videoPlayer?.stop(); cameraAbort?.abort(); cameraAbort = null;
-  if (cameraBlob) URL.revokeObjectURL(cameraBlob); cameraBlob = null;
+  videoPlayer?.stop();
   $('camera-video').hidden = true;
-  cameraRunning = false; cameraGeneration++; clearTimeout(cameraTimer); clearTimeout(cameraWatchdog);
-  $('camera-preview').onload = null; $('camera-preview').onerror = null;
+  cameraRunning = false;
   $('camera-preview').removeAttribute('src'); $('camera-preview').hidden = true;
   $('camera-placeholder').hidden = false; $('camera-status').textContent = 'Camera paused';
 }
-async function cameraFrame(generation) {
-  if (!cameraRunning || generation !== cameraGeneration || !isLiveView() || document.hidden) return;
-  const image = $('camera-preview');
-  let frameFailed = false;
-  const failed = () => {
-    if (generation !== cameraGeneration || frameFailed) return;
-    frameFailed = true;
-    clearTimeout(cameraWatchdog); image.hidden = true; $('camera-placeholder').hidden = false;
-    setCameraLive(false); $('camera-status').textContent = 'Camera unavailable';
-    $('camera-error').textContent = 'Cannot reach the camera preview. Check the camera service, tunnel, and configured source.';
-    cameraTimer = setTimeout(() => cameraFrame(generation), 3000);
-  };
-  image.onload = () => {
-    if (generation !== cameraGeneration) return;
-    clearTimeout(cameraWatchdog); image.hidden = false; $('camera-placeholder').hidden = true;
-    setCameraLive(true); $('camera-status').textContent = 'Sampled JPEG preview';
-    cameraTimer = setTimeout(() => cameraFrame(generation), 250);
-  };
-  image.onerror = failed;
-  cameraAbort = new AbortController();
-  cameraWatchdog = setTimeout(() => { cameraAbort?.abort(); failed(); }, 15000);
-  try {
-    const response = await fetch(apiURL('/api/camera/preview'), {
-      headers: {Authorization: 'Bearer ' + token}, cache: 'no-store',
-      redirect: 'error', signal: cameraAbort.signal,
-    });
-    if (!response.ok) throw new Error('Camera preview unavailable');
-    const blob = await response.blob();
-    if (generation !== cameraGeneration) return;
-    if (cameraBlob) URL.revokeObjectURL(cameraBlob);
-    cameraBlob = URL.createObjectURL(blob); image.src = cameraBlob;
-  } catch (error) { if (generation === cameraGeneration) failed(); }
-
+function noVideoFrames() {
+  if (!cameraRunning) return;
+  pauseCamera();
+  $('camera-status').textContent = 'No video frames received';
+  $('camera-placeholder-title').textContent = 'No video frames received';
+  $('camera-placeholder-note').textContent = '';
+  $('camera-error').textContent = '';
 }
 function updateCameraAccess() {
   if(!identity?.manager || !token){
@@ -412,10 +383,12 @@ function startCamera() {
   try {
     if (!cameraAvailable()) throw new Error('The camera is unavailable.');
     cameraRunning = true; $('camera-error').textContent = '';
+    $('camera-placeholder-title').textContent = 'Connecting to the camera';
+    $('camera-placeholder-note').textContent = '';
     if (!videoPlayer) videoPlayer = new PortalVideo($('camera-video'), {
       status: status => { setCameraLive(false); $('camera-status').textContent = status; $('camera-placeholder').hidden = !$('camera-video').hidden; },
       frame: () => { setCameraLive(true); $('camera-video').hidden = false; $('camera-preview').hidden = true; $('camera-placeholder').hidden = true; $('camera-status').textContent = 'Live video'; $('camera-error').textContent = ''; },
-      fallback: reason => { if (!cameraRunning) return; setCameraLive(false); $('camera-video').hidden = true; $('camera-error').textContent = reason; cameraFrame(cameraGeneration); },
+      fallback: noVideoFrames,
     });
     videoPlayer.start(token, apiURL('/api/video'), 'h264');
   } catch (error) { $('camera-error').textContent = error.message; }
@@ -527,7 +500,7 @@ function renderDisturbance(){
  const patternLabel=({together:'Vertical oscillation',opposed:'Angled oscillation',varied:'Random'})[state?.pattern];
  $('disturbance-badge').textContent=state?.active ? (patternLabel?patternLabel+' · ':'')+ ({pending:'Requested',starting:'Starting',running:'Running',stopping:'Returning to midpoint'}[state.phase]||'Active') : 'Stopped';
  const phaseMessage={pending:'Requested.',starting:'Starting…',running:'Running.',stopping:'Stopping…'}[state?.phase];
- $('disturbance-status').textContent=state?.error||phaseMessage||'';
+ $('disturbance-status').textContent=state?.error||phaseMessage||(state?.job_id&&state.referenced===false?'Disturbances unavailable: midpoint reference needed.':'');
 }
 async function pollDisturbance(){
  clearTimeout(disturbanceTimer);
