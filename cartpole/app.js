@@ -29,8 +29,8 @@ function renderDemoControls() {
   const submitting=Boolean(window.portalDemoSubmitting),busy=demoIsBusy(),allowed=window.portalCanControl!==false;
   for(const id of ['controller','policy']) {
     const button=$('demo-'+id),available=window.portalDemoAvailability?.includes(id);
-    button.disabled=id==='policy'||submitting||busy||!ownedJobsReady||!allowed||!available;
-    button.title=id==='policy'?'The policy demo is temporarily disabled.':submitting?'Submitting demo':busy?'Wait for the current run to finish':!allowed?'Join the queue and wait for your turn':!ownedJobsReady?'Checking current runs':window.portalDemoAvailability===undefined?'Loading demo controls':!available?'This demo is unavailable':'';
+    button.disabled=submitting||busy||!ownedJobsReady||!allowed||!available;
+    button.title=submitting?'Submitting demo':busy?'Wait for the current run to finish':!allowed?'Join the queue and wait for your turn':!ownedJobsReady?'Checking current runs':window.portalDemoAvailability===undefined?'Loading demo controls':!available?'This demo is unavailable':'';
   }
 }
 window.portalRenderDemoControls=renderDemoControls;
@@ -429,7 +429,7 @@ async function refreshDemos() {
 window.portalEnsureDemos=()=>{if(window.portalDemoAvailability===undefined)refreshDemos();};
 $('demo-retry').onclick=()=>{demoCatalogRetryAt=0;refreshDemos();};
 for (const id of ['controller','policy']) $('demo-' + id).onclick = async () => {
-  if(id==='policy'||window.portalDemoSubmitting||demoIsBusy()||!ownedJobsReady||window.portalCanControl===false)return;
+  if(window.portalDemoSubmitting||demoIsBusy()||!ownedJobsReady||window.portalCanControl===false)return;
   window.portalDemoSubmitting=true;
   for(const name of ['controller','policy'])$('demo-'+name).disabled=true;
   $('demo-status').classList.remove('demo-error');

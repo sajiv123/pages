@@ -21,7 +21,6 @@ function controlUI() {
   if(window.portalRenderDemoControls)window.portalRenderDemoControls();
   else for(const id of ['controller','policy']){
     const button=$('demo-'+id);button.disabled=Boolean(window.portalDemoSubmitting)||!allowed||!window.portalDemoAvailability?.includes(id);
-    if(id==='policy')button.disabled=true;
     button.title=window.portalDemoSubmitting?'Submitting demo':!allowed?'Join the queue and wait for your turn':window.portalDemoAvailability===undefined?'Loading demo controls':!window.portalDemoAvailability.includes(id)?'This demo is unavailable':'';
   }
   if(user&&typeof window.portalEnsureDemos==='function')window.portalEnsureDemos();
