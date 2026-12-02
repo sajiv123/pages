@@ -81,6 +81,7 @@ function showView(view) {
   view = ({experiments:'experiment',live:'demo'})[view] || view;
   if (temporarilyHiddenViews.has(view)) { view='demo';location.hash='#demo'; }
   if (!['demo','docs','experiment','compete','data','analytics'].includes(view)) view = 'demo';
+  if (view === 'analytics' && window.portalAnalyticsManager !== true) { view='demo';location.hash='#demo'; }
   activeView = view;
   $('encoder-feedback-panel').hidden=view!=='experiment';
   $('control-access').hidden = ['docs','analytics'].includes(view);
@@ -655,8 +656,11 @@ function analyticsTable(id,rows){
 }
 function clearAnalytics(){
   analyticsGeneration++;analyticsReport=null;analyticsAllowed=false;clearTimeout(analyticsTimer);
+  window.portalAnalyticsManager=false;$('view-analytics').hidden=true;
+  if(activeView==='analytics')location.hash='#demo';
   $('analytics-content').hidden=true;$('analytics-export').disabled=true;$('analytics-totals').disabled=true;$('analytics-nav').hidden=true;$('analytics-nav').disabled=true;
   for(const id of ['users','logins','sessions','online','runtime','runs'])$('analytics-'+id).textContent='—';
+  for(const id of ['run-summary','coverage','history-note','signed-in'])$('analytics-'+id).textContent='';
   for(const id of ['daily','outcomes','durations','types','people','control-sessions'])$('analytics-'+id).replaceChildren();
   $('analytics-status').textContent='Sign in with a manager account to view analytics.';
 }
@@ -709,7 +713,8 @@ async function sendAnalyticsPresence(){
   else{presenceAt=0;presenceCredential='';presenceView='';}
 }
 window.portalAnalyticsChanged=allowed=>{
-  if(!allowed){if(analyticsAllowed)clearAnalytics();return;}
+  if(!allowed||!token){clearAnalytics();return;}
+  window.portalAnalyticsManager=true;
   analyticsAllowed=true;$('analytics-nav').hidden=false;$('analytics-nav').disabled=false;$('analytics-content').hidden=false;
   if(activeView==='analytics'&&!analyticsReport&&!analyticsPending)refreshAnalytics();
   sendAnalyticsPresence();
