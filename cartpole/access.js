@@ -14,6 +14,7 @@ function controlUI() {
   window.portalCanControl=allowed;
   window.portalAnalyticsChanged?.(Boolean(state?.manager));
   window.portalPresenceChanged?.();
+  window.portalCameraAccessChanged?.();
   if(typeof renderDisturbance==='function')renderDisturbance();
   $('upload').disabled=!allowed;
   $('competition-submit').disabled=!allowed;
@@ -83,7 +84,7 @@ function renderAccess(state) {
 function renderMaster(state) {
   $('manager-pause-system').textContent=state.control_paused?'Resume system':'Pause system';
   $('manager-pause-video').textContent=state.video_paused?'Resume video':'Pause video';
-  $('manager-system-status').textContent=(state.control_paused?'System paused. New turns are blocked; active work is stopping.':'Queue open.')+' '+(state.video_paused?'Public video paused.':'Public video on.');
+  $('manager-system-status').textContent=(state.control_paused?'System paused. New turns are blocked; active work is stopping.':'Queue open.')+' '+(state.video_paused?'Manager video paused.':'Live view: managers only.');
   renderHardwareControls();
   const users = $('master-users'); users.replaceChildren();
   if (state.active) {
@@ -181,7 +182,7 @@ async function signOutGoogle() {
   token = ''; identity = null; accessState = null;
   sessionStorage.removeItem('cartpole-token');
   jobs = []; renderJobs();
-  $('connection').textContent = 'Watching live';
+  $('connection').textContent = 'Manager-only live view';
   document.body.classList.remove('connected');
   clearPrivateViews();
   window.google?.accounts.id.disableAutoSelect();
