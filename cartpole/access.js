@@ -83,7 +83,7 @@ function renderAccess(state) {
 function renderMaster(state) {
   $('manager-pause-system').textContent=state.control_paused?'Resume system':'Pause system';
   $('manager-pause-video').textContent=state.video_paused?'Resume video':'Pause video';
-  $('manager-system-status').textContent=(state.control_paused?'System paused. New turns are blocked; active work is stopping.':'Queue open.')+' '+(state.video_paused?'Manager video paused.':'Live view: managers only.');
+  $('manager-system-status').textContent=(state.control_paused?'System paused. New turns are blocked; active work is stopping.':'Queue open.')+' '+(state.video_paused?'Live video paused.':config.public_video?'Live view: public.':'Live view: managers only.');
   renderHardwareControls();
   const users = $('master-users'); users.replaceChildren();
   if (state.active) {
@@ -143,7 +143,7 @@ $('keep-control').onclick = () => accessAction('/api/control/activity');
 
 async function publicView() {
   config = await api('/api/config');
-  updateVideoPause(config.video_paused); pollAngles();
+  updateVideoPause(config.video_paused); updateCameraAccess(); pollAngles();
 }
 async function pollPublicVideo(){
   clearTimeout(publicVideoTimer);

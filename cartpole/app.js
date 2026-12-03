@@ -47,7 +47,7 @@ function updateVideoPause(paused) {
     autoStartCamera();
   }
 }
-function cameraAvailable() { return Boolean(identity?.manager && token && config.camera_url && config.camera_available !== false && !config.video_paused); }
+function cameraAvailable() { return Boolean((config.public_video || (identity?.manager && token)) && config.camera_url && config.camera_available !== false && !config.video_paused); }
 let cameraRunning = false;
 
 async function request(path, body, signal) {
@@ -369,15 +369,16 @@ function noVideoFrames() {
   $('camera-error').textContent = '';
 }
 function updateCameraAccess() {
-  if(!identity?.manager || !token){
+  if(!config.public_video && (!identity?.manager || !token)){
     pauseCamera();$('camera-placeholder-title').textContent='Manager-only live view';
     $('camera-placeholder-note').textContent='Sign in with a manager account to view the camera.';
     $('camera-status').textContent='Manager access required';$('camera-error').textContent='';
-  } else autoStartCamera();
+  } else if(config.video_paused) updateVideoPause(true);
+  else autoStartCamera();
 }
 window.portalCameraAccessChanged=updateCameraAccess;
 function autoStartCamera() {
-  if (isLiveView() && !document.hidden && (identity?.manager && token) && cameraAvailable() && !cameraRunning) startCamera();
+  if (isLiveView() && !document.hidden && cameraAvailable() && !cameraRunning) startCamera();
 }
 function startCamera() {
   pauseCamera();
@@ -388,10 +389,20 @@ function startCamera() {
     $('camera-placeholder-note').textContent = '';
     if (!videoPlayer) videoPlayer = new PortalVideo($('camera-video'), {
       status: status => { setCameraLive(false); $('camera-status').textContent = status; $('camera-placeholder').hidden = !$('camera-video').hidden; },
-      frame: () => { setCameraLive(true); $('camera-video').hidden = false; $('camera-preview').hidden = true; $('camera-placeholder').hidden = true; $('camera-status').textContent = 'Live video'; $('camera-error').textContent = ''; },
+      token: () => identity?.manager ? token : null,
+      public: () => config.public_video === true,
+      frame: (info = {}) => {
+        setCameraLive(true); $('camera-video').hidden = false; $('camera-preview').hidden = true; $('camera-placeholder').hidden = true;
+        const second = Math.floor(Date.now() / 1000), label = $('camera-status');
+        if (label.dataset.frameSecond !== String(second) || !label.textContent.startsWith('Live video')) {
+          label.dataset.frameSecond = String(second); label.textContent = (info.mode === 'preview' ? 'Live video · reduced bandwidth · ' : 'Live video · ') + new Date(second * 1000).toLocaleTimeString();
+        }
+        $('camera-error').textContent = '';
+      },
       fallback: noVideoFrames,
     });
-    videoPlayer.start(token, apiURL('/api/video'), 'h264');
+    videoPlayer.start(token, apiURL('/api/video'), 'h264', apiURL('/api/camera/preview'));
+    window.portalVideoDiagnostics = () => videoPlayer.diagnostics();
   } catch (error) { $('camera-error').textContent = error.message; }
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseCamera(); else autoStartCamera(); });
@@ -437,9 +448,9 @@ for (const id of ['controller','policy']) $('demo-' + id).onclick = async () => 
   try {
     const job = await api('/api/demos/' + id + '/run', {idempotency_key: 'demo-' + id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2), duration:Number($('demo-duration').value)});
     submittedDemoId=finishedJobStatuses.includes(job.status)?null:job.id;
-    $('demo-status').textContent='Demo submitted. Waiting for the rig…';
+    $('demo-status').textContent=(id==='controller'?'Physics controller':'Learned policy')+' submitted. Waiting for the rig…';
     await refresh();
-    $('demo-status').textContent = 'Demo queued.';
+    $('demo-status').textContent = (id==='controller'?'Physics controller':'Learned policy')+' queued.';
   } catch (error) { $('demo-status').textContent = error.message; $('demo-status').classList.add('demo-error'); }
   finally { window.portalDemoSubmitting=false;renderDemoControls();window.portalAccessChanged?.(); }
 };
@@ -478,7 +489,7 @@ function renderAngleChart() {
 let angleTimer=null, anglePolling=false;
 async function pollAngles() {
   clearTimeout(angleTimer);
-  if(anglePolling || activeView!=='experiment' || document.hidden || (!config.public_video && (!token || !identity))) return;
+  if(anglePolling || activeView!=='experiment' || document.hidden || (!token || !identity?.manager)) return;
   anglePolling=true;
   try { const data=await api('/api/angles'); drawAngle(data.encoder||{},data.now); }
   catch(error) {drawAngle({},null);}

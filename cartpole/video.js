@@ -13,7 +13,8 @@
   class PortalVideo {
     constructor(canvas, callbacks = {}) {
       this.canvas = canvas; this.context = canvas.getContext('2d', {alpha: false}); this.callbacks = callbacks;
-      this.generation = 0; this.controller = null; this.decoder = null; this.latest = null; this.frames = 0;
+      this.generation = 0; this.controller = null; this.decoder = null; this.latest = null; this.frames = 0; this.lastPaintAt = 0;
+      this.renderedFrames = 0; this.failures = 0; this.lastError = ''; this.mode = 'stopped';
     }
     stop(preserveFrame = false) {
       this.generation++; this.controller?.abort(); clearTimeout(this.reconnectTimer); clearInterval(this.watchdog);
@@ -22,37 +23,102 @@
       if (this.latest) { this.latest.close(); this.latest = null; }
       if (!preserveFrame) this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
-    retryVideo(format) {
+    headers() {
+      // Public viewing never sends a login token. Private viewing uses the current token.
+      if (this.callbacks.public?.() === true) return {};
+      const credential = this.callbacks.token ? this.callbacks.token() : this.token;
+      if (!credential) { this.stop(); this.callbacks.status?.('Manager access required'); return null; }
+      this.token = credential; return {Authorization: 'Bearer ' + credential};
+    }
+    diagnostics() {
+      return {mode: this.mode, renderedFrames: this.renderedFrames, decodedFrames: this.frames,
+        frameAgeMs: this.renderedFrames ? performance.now() - this.lastPaintAt : null,
+        reconnects: this.failures, lastError: this.lastError};
+    }
+    draw(frame, width, height, mode) {
+      if (this.canvas.width !== width) this.canvas.width = width;
+      if (this.canvas.height !== height) this.canvas.height = height;
+      this.context.drawImage(frame, 0, 0);
+      this.lastPaintAt = performance.now(); this.renderedFrames++; this.mode = mode;
+      this.callbacks.frame?.({mode});
+    }
+    retryVideo(format, error = 'No fresh video frames') {
       // Abort a stalled reader without waiting for browser cancellation to settle.
       // Keep the last picture, explicitly labelled reconnecting by the UI.
+      this.failures++; this.lastError = String(error);
       this.stop(true);
       const generation = this.generation;
+      if (format === 'h264' && this.failures >= 2 && this.previewUrl) {
+        this.previewStartedAt = performance.now();
+        this.callbacks.status?.('Connecting reduced-bandwidth video');
+        void this.connectPreview(generation); return;
+      }
       this.callbacks.status?.('Reconnecting video');
-      this.reconnectTimer = setTimeout(() => format === 'mjpeg'
-        ? this.connectMjpeg(generation) : this.connect(generation), 750);
+      const delay = Math.min(5000, 750 * Math.max(1, this.failures));
+      this.reconnectTimer = setTimeout(() => format === 'preview' ? this.connectPreview(generation)
+        : format === 'mjpeg' ? this.connectMjpeg(generation) : this.connect(generation), delay);
     }
-    start(token, url = '/api/video', format = 'h264') {
-      this.stop(); this.token = token; this.url = url; this.frames = 0;
+    start(token, url = '/api/video', format = 'h264', previewUrl = null) {
+      this.stop(); this.token = token; this.url = url; this.frames = 0; this.failures = 0;
+      this.previewUrl = previewUrl; this.preferredFormat = format;
       if (format === 'mjpeg') { this.connectMjpeg(this.generation); return; }
       if (!('VideoDecoder' in window) || !('EncodedVideoChunk' in window)) {
-        this.callbacks.fallback?.('No video frames received'); return;
+        if (this.previewUrl) { this.previewStartedAt = performance.now(); void this.connectPreview(this.generation); }
+        else this.callbacks.fallback?.('This browser cannot decode live video');
+        return;
       }
       this.connect(this.generation);
     }
+    async connectPreview(generation) {
+      if (generation !== this.generation) return;
+      const headers = this.headers(); if (!headers) return;
+      const controller = new AbortController(); this.controller = controller;
+      const watchdog = setTimeout(() => {
+        if (generation === this.generation) this.retryVideo('preview', 'Preview request timed out');
+      }, 5000);
+      let failure;
+      const began = performance.now();
+      try {
+        const response = await fetch(this.previewUrl, {headers, redirect: 'error', cache: 'no-store', signal: controller.signal});
+        if (!response.ok || response.headers.get('Content-Type')?.split(';')[0] !== 'image/jpeg') throw Error('Preview unavailable (' + response.status + ')');
+        const blob = await response.blob();
+        if (blob.size > 2 * 1024 * 1024) throw Error('Preview size exceeds limit');
+        if (generation !== this.generation || controller.signal.aborted) return;
+        const frame = await createImageBitmap(blob);
+        try {
+          if (generation !== this.generation || controller.signal.aborted) return;
+          if (frame.width > 4096 || frame.height > 4096) throw Error('Preview dimensions exceed limit');
+          this.draw(frame, frame.width, frame.height, 'preview');
+        } finally { frame.close(); }
+      } catch (error) { failure = error; }
+      finally {
+        clearTimeout(watchdog); controller.abort();
+        if (generation === this.generation) {
+          if (failure) this.retryVideo('preview', failure.message);
+          else if (this.preferredFormat === 'h264' && 'VideoDecoder' in window && performance.now() - this.previewStartedAt > 30000) {
+            this.stop(true); this.failures = 0; void this.connect(this.generation);
+          } else {
+            // One request at a time, at most one picture per second, with no backlog.
+            this.reconnectTimer = setTimeout(() => this.connectPreview(generation), Math.max(0, 1000 - (performance.now() - began)));
+          }
+        }
+      }
+    }
     async connectMjpeg(generation) {
       if (generation !== this.generation) return;
+      const headers = this.headers(); if (!headers) return;
       const controller = new AbortController(); this.controller = controller;
       let reader, received = 0, lastFrame = performance.now(), failure;
       this.callbacks.status?.('Connecting webcam');
       const watchdog = setInterval(() => {
-        if (generation === this.generation && performance.now() - lastFrame > 7000) {
+        if (generation === this.generation && !document.hidden && performance.now() - lastFrame > 7000) {
           if (this.frames) this.retryVideo('mjpeg');
           else { this.stop(); this.callbacks.fallback?.('No video frames received'); }
         }
       }, 1000);
       this.watchdog = watchdog;
       try {
-        const response = await fetch(this.url, {redirect:'error', headers:{Authorization:'Bearer ' + this.token}, cache:'no-store', signal:controller.signal});
+        const response = await fetch(this.url, {redirect:'error', headers, cache:'no-store', signal:controller.signal});
         if (generation !== this.generation || controller.signal.aborted) { void response.body?.cancel().catch(() => {}); return; }
         if (!response.ok || !response.body) throw Error('Webcam stream unavailable (' + response.status + ')');
         const match = /^multipart\/x-mixed-replace;\s*boundary=([A-Za-z0-9_-]{1,70})$/.exec(response.headers.get('Content-Type') || '');
@@ -67,8 +133,8 @@
             try {
               if (generation !== this.generation || controller.signal.aborted) return;
               if (frame.width > 4096 || frame.height > 4096) throw Error('Webcam dimensions exceed limit');
-              this.canvas.width=frame.width; this.canvas.height=frame.height; this.context.drawImage(frame,0,0);
-              received++; this.frames++; lastFrame=performance.now(); this.callbacks.frame?.();
+              this.draw(frame,frame.width,frame.height,'mjpeg');
+              received++; this.frames++; lastFrame=performance.now();
             } finally { frame.close(); }
           }
         }
@@ -83,39 +149,44 @@
     }
     paint(generation) {
       if (generation !== this.generation) return;
-      if (this.latest) {
+      // Capture/encoding stay at 80 fps; draw only the latest frame at up to 30 fps.
+      if (this.latest && performance.now() - this.lastPaintAt >= 1000 / 30) {
         const frame = this.latest; this.latest = null;
-        this.canvas.width = frame.displayWidth; this.canvas.height = frame.displayHeight;
-        this.context.drawImage(frame, 0, 0); frame.close();
-        this.callbacks.frame?.();
+        try {
+          this.draw(frame,frame.displayWidth,frame.displayHeight,'h264');
+        } catch (error) {
+          // Decoder output alone does not prove that the visible canvas is live.
+          this.retryVideo('h264'); return;
+        } finally { frame.close(); }
       }
       this.paintRequest = requestAnimationFrame(() => this.paint(generation));
     }
     async connect(generation) {
       if (generation !== this.generation) return;
+      const headers = this.headers(); if (!headers) return;
       const controller = new AbortController(); this.controller = controller;
       let decoder, reader, watchdog, failure = null, received = 0;
-      let lastFrame = performance.now();
+      const connectedAt = performance.now();
+      this.lastPaintAt = performance.now();
       this.callbacks.status?.('Connecting video');
       try {
         decoder = new VideoDecoder({
           output: frame => {
             if (generation !== this.generation || controller.signal.aborted) { frame.close(); return; }
             if (this.latest) this.latest.close();
-            this.latest = frame; this.frames++; received++; lastFrame = performance.now();
+            this.latest = frame; this.frames++; received++;
           },
           error: error => { failure = error; controller.abort(); },
         });
         this.decoder = decoder; decoder.configure({codec: 'avc1.42E028', optimizeForLatency: true});
         watchdog = setInterval(() => {
-          if (generation === this.generation && performance.now() - lastFrame > 7000) {
+          if (generation === this.generation && !document.hidden && performance.now() - this.lastPaintAt > 5000) {
             failure = Error('No video frames received');
-            if (this.frames) this.retryVideo('h264');
-            else { this.stop(); this.callbacks.fallback?.('No video frames received'); }
+            this.retryVideo('h264', failure.message);
           }
         }, 1000);
         this.watchdog = watchdog;
-        const response = await fetch(this.url || '/api/video', {redirect: 'error', headers: {Authorization: 'Bearer ' + this.token}, cache: 'no-store', signal: controller.signal});
+        const response = await fetch(this.url || '/api/video', {redirect: 'error', headers, cache: 'no-store', signal: controller.signal});
         if (generation !== this.generation || controller.signal.aborted) { await response.body?.cancel().catch(() => {}); return; }
         if (!response.ok || !response.body) throw Error('Video stream unavailable (' + response.status + ')');
         reader = response.body.getReader(); let pending = new Uint8Array(0), waitKey = true;
@@ -154,12 +225,8 @@
         if (decoder && decoder.state !== 'closed') decoder.close();
         if (generation === this.generation && this.latest) { this.latest.close(); this.latest = null; }
         if (generation === this.generation) {
-          if (received === 0 && this.frames === 0) {
-            this.callbacks.fallback?.('No video frames received');
-          } else {
-            this.callbacks.status?.('Reconnecting video');
-            this.reconnectTimer = setTimeout(() => this.connect(generation), 750);
-          }
+          if (performance.now() - connectedAt > 10000 && received > 120) this.failures = 0;
+          this.retryVideo('h264', failure?.message || 'Video connection ended');
         }
       }
     }
