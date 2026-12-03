@@ -350,6 +350,9 @@ $('approval-confirm').onclick = async () => {
 };
 function setCameraLive(live) {
   const indicator = $('camera-live');
+  const box = $('camera-connection');
+  const state = live ? 'live' : 'waiting';
+  if (box && box.dataset.connection !== state) box.dataset.connection = state;
   if (indicator && indicator.hidden !== !live) indicator.hidden = !live;
 }
 function pauseCamera() {
@@ -407,8 +410,10 @@ function startCamera() {
       frame: (info = {}) => {
         setCameraLive(true); $('camera-video').hidden = false; $('camera-preview').hidden = true; $('camera-placeholder').hidden = true;
         const second = Math.floor(Date.now() / 1000), label = $('camera-status');
-        if (label.dataset.frameSecond !== String(second) || !label.textContent.startsWith('Live video')) {
-          label.dataset.frameSecond = String(second); label.textContent = (info.mode === 'preview' ? 'Live video · reduced bandwidth · ' : 'Live video · ') + new Date(second * 1000).toLocaleTimeString();
+        const statusText = info.mode === 'preview' ? 'Live · reduced bandwidth' : 'Live';
+        if (label.dataset.frameSecond !== String(second) || label.textContent !== statusText) {
+          label.dataset.frameSecond = String(second); label.textContent = statusText;
+          $('camera-frame-time').textContent = 'Last displayed picture · ' + new Date(second * 1000).toLocaleTimeString();
         }
         $('camera-error').textContent = '';
       },

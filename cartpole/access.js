@@ -253,9 +253,23 @@ async function loadGoogle() {
   };
   document.head.append(script);
 }
+function showAccessConnectionError(error) {
+  const network = !error.status && (error.name === 'TypeError' || error.name === 'AbortError' || /fetch|abort|network/i.test(error.message || ''));
+  if (!network) { accessText('signin-status', error.message + ' Retry when the connection is available.'); return; }
+  accessText('signin-status', 'Cannot reach the rig. ');
+  $('signin-retry').textContent = 'Retry connection';
+  if (apiOrigin && apiOrigin !== location.origin) {
+    const link = document.createElement('a');
+    link.href = apiURL('/#demo'); link.target = '_blank'; link.rel = 'noopener';
+    link.textContent = 'Open the direct portal';
+    $('signin-status').append(link);
+    $('signin-status').append(document.createTextNode(' or check this site’s local-network permission.'));
+  } else $('signin-status').append(document.createTextNode('Check the connection and retry.'));
+}
 async function bootAccess() {
   controlUI();
   $('signin-retry').hidden = true;
+  $('signin-retry').textContent = 'Retry sign-in';
   accessText('signin-status', 'Loading sign-in…');
   // Authentication boot does not depend on camera/config requests succeeding.
   pollPublicVideo();
@@ -268,7 +282,7 @@ async function bootAccess() {
     await pollAccess();
     if(typeof pollOwnedData==='function')pollOwnedData();
   } catch (error) {
-    accessText('signin-status', error.message + ' Retry when the connection is available.');
+    showAccessConnectionError(error);
     $('signin-retry').hidden = false;
   }
 }
