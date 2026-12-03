@@ -147,7 +147,7 @@ async function publicView() {
 }
 async function pollPublicVideo(){
   clearTimeout(publicVideoTimer);
-  try{await publicView();}catch(error){}
+  try{await publicView();}catch(error){cameraConnectionUnavailable();}
   publicVideoTimer=setTimeout(pollPublicVideo,5000);
 }
 function renderHardwareControls(){

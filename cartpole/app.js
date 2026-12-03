@@ -369,12 +369,25 @@ function noVideoFrames() {
   $('camera-error').textContent = '';
 }
 function updateCameraAccess() {
+  if (typeof config.public_video !== 'boolean') return;
   if(!config.public_video && (!identity?.manager || !token)){
     pauseCamera();$('camera-placeholder-title').textContent='Manager-only live view';
     $('camera-placeholder-note').textContent='Sign in with a manager account to view the camera.';
     $('camera-status').textContent='Manager access required';$('camera-error').textContent='';
   } else if(config.video_paused) updateVideoPause(true);
   else autoStartCamera();
+}
+function cameraConnectionUnavailable() {
+  if (cameraRunning) return;
+  $('camera-status').textContent='Camera connection unavailable';
+  $('camera-placeholder-title').textContent='Camera connection unavailable';
+  const note=$('camera-placeholder-note');
+  note.replaceChildren();
+  if (apiOrigin && apiOrigin !== location.origin) {
+    const link=document.createElement('a');link.href=apiURL('/#demo');
+    link.textContent='Open the direct live view';link.target='_blank';link.rel='noopener';
+    note.append(link);
+  } else note.textContent='Retrying the connection automatically.';
 }
 window.portalCameraAccessChanged=updateCameraAccess;
 function autoStartCamera() {
