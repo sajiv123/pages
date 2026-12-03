@@ -349,11 +349,9 @@ $('approval-confirm').onclick = async () => {
   finally { $('approval-confirm').disabled = false; }
 };
 function setCameraLive(live) {
-  const indicator = $('camera-live');
   const box = $('camera-connection');
   const state = live ? 'live' : 'waiting';
   if (box && box.dataset.connection !== state) box.dataset.connection = state;
-  if (indicator && indicator.hidden !== !live) indicator.hidden = !live;
 }
 function pauseCamera() {
   setCameraLive(false);
