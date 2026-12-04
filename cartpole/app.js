@@ -330,7 +330,7 @@ $('submission').onsubmit = async event => {
   $('upload').disabled = true;
   try {
     const artifact = await submissionArtifact(file);
-    const body = {...artifact, filename: file.name, sensor_source: $('source').value, duration: Number($('duration').value), idempotency_key: crypto.randomUUID()};
+    const body = {...artifact, filename: file.name, sensor_source: 'magnetic-step', duration: Number($('duration').value), idempotency_key: crypto.randomUUID()};
     if (config.recording_modes?.includes($('recording').value)) body.recording = $('recording').value;
     await api('/api/jobs', body); await refresh(); message('Experiment queued.');
   } catch (error) { message(error.message); }
