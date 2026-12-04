@@ -3,6 +3,15 @@
   'use strict';
   const finite = Number.isFinite;
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const scale = 600 / 870;
+
+  function runName(job) {
+    const physics = job.filename === 'native-auto-demo.py' || Boolean(job.result?.physics_demo);
+    const date = new Date(job.created * 1000);
+    const stamp = Number.isFinite(date.getTime()) ? date.toISOString().replace('T','_').replace(/:/g,'-').replace(/\.\d{3}Z$/,'Z') : 'undated';
+    return `run_${physics ? 'physics' : 'policy'}_${stamp}`;
+  }
+  root.PortalRunNames = {runName};
 
   function recording(data) {
     const samples = [];
@@ -14,7 +23,13 @@
       if (samples.length && t < samples[samples.length - 1].t) continue;
       samples.push({ t, angle, x, sourceIndex: i });
     }
-    return { samples, hasCart, start: samples[0]?.t ?? 0, end: samples.at(-1)?.t ?? 0 };
+    const rail = data.rail || {}, railSamples = [];
+    for (let i = 0; i < (rail.t || []).length; i++) {
+      if (!finite(rail.t[i]) || (railSamples.length && rail.t[i] < railSamples.at(-1).t)) continue;
+      railSamples.push({t:rail.t[i],valid:rail.valid?.[i]===true,
+        height:rail.height_delta_mm?.[i],tilt:rail.tilt_deg?.[i],left:rail.left_mm?.[i],right:rail.right_mm?.[i]});
+    }
+    return { samples, railSamples, hasCart, start: samples[0]?.t ?? 0, end: samples.at(-1)?.t ?? 0 };
   }
 
   function sampleAt(samples, time) {
@@ -30,14 +45,19 @@
 
   function pose(sample) {
     const radians = sample.angle * Math.PI / 180;
-    return { cartX: 500 + (sample.x ?? 0) * 1.2, tipX: 150 * Math.sin(radians), tipY: 210.5 - 150 * Math.cos(radians) };
+    return { cartX: 500 + (sample.x ?? 0) * scale, tipX: 150 * Math.sin(radians), tipY: 210.5 - 150 * Math.cos(radians) };
+  }
+  function railAt(samples,time) {
+    const sample=sampleAt(samples,time);
+    return sample && sample.t<=time && time-sample.t<=.5 && sample.valid &&
+      [sample.height,sample.tilt,sample.left,sample.right].every(finite) ? sample : null;
   }
 
   // Shared with the focused data-fidelity tests; the browser uses the same functions.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { recording, sampleAt, pose };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { recording, sampleAt, railAt, pose, runName };
   if (!root.document) return;
   const $ = id => document.getElementById(id);
-  const plots = ['angle', 'position', 'velocity', 'acceleration'];
+  const plots = ['angle', 'position', 'velocity', 'acceleration','rail-height','rail-tilt'];
   let data = null, time = 0, playing = false, frame = 0, lastFrame = null;
   let lastCursor = -Infinity, cursorBusy = false, generation = 0;
   let cursorTime = null, cursorGeneration = -1;
@@ -68,6 +88,8 @@
     for (const id of ['replay-toggle', 'replay-seek']) $(id).disabled = true;
     updatePlayButton();
     for (const id of ['replay-time', 'replay-position', 'replay-angle', 'replay-sample', 'replay-duration']) $(id).textContent = '—';
+    for (const id of ['replay-rail-height','replay-rail-tilt','replay-screws']) $(id).textContent='Not recorded';
+    $('replay-assembly').removeAttribute('transform');
     $('replay-seek').value = 0;
     $('replay-empty').hidden = false;
     $('replay-empty').textContent = message;
@@ -99,6 +121,11 @@
     const sample = sampleAt(data.samples, time);
     if (!sample) return;
     const p = pose(sample);
+    const rail=railAt(data.railSamples,time);
+    $('replay-assembly').setAttribute('transform',rail ? `translate(0 ${-rail.height*scale}) rotate(${-rail.tilt} 500 230)` : '');
+    $('replay-rail-height').textContent=rail ? signed(rail.height)+' mm' : 'Not recorded';
+    $('replay-rail-tilt').textContent=rail ? signed(rail.tilt)+'°' : 'Not recorded';
+    $('replay-screws').textContent=rail ? signed(rail.left)+' / '+signed(rail.right)+' mm' : 'Not recorded';
     $('replay-cart').setAttribute('transform', `translate(${p.cartX} 0)`);
     $('replay-pole').setAttribute('x2', p.tipX);
     $('replay-pole').setAttribute('y2', p.tipY);
@@ -110,7 +137,8 @@
     $('replay-sample').textContent = seconds(sample.t);
     $('replay-seek').value = time;
     $('replay-seek').setAttribute('aria-valuetext', seconds(time) + ' of ' + seconds(data.end));
-    $('replay-scene-desc').textContent = `At ${seconds(time)}, cart ${sample.x === null ? 'position not recorded, pivot shown fixed' : signed(sample.x) + ' millimetres'}, pole ${signed(sample.angle)} degrees from upright.`;
+    $('replay-scene-desc').textContent = `At ${seconds(time)}, cart ${sample.x === null ? 'position not recorded, pivot shown fixed' : signed(sample.x) + ' millimetres'}, pole ${signed(sample.angle)} degrees from its upright reference. `+
+      (rail ? `Estimated rail height change ${signed(rail.height)} millimetres and tilt ${signed(rail.tilt)} degrees, positive right side up.` : 'Rail motion was not recorded or is unavailable at this time; rail shown neutral.');
     $('replay-scene-state').textContent = time >= data.end ? 'END OF RECORDING' : playing ? 'PLAYING' : 'PAUSED';
     syncPlots(force);
   }

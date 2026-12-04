@@ -152,7 +152,7 @@ function offerArtifactDownload(job, bytes, buttonId = 'artifact-download') {
 function runRow(job) {
   const row = document.createElement('article'); row.className = 'run';
   const title = document.createElement('div'); title.className = 'run-title';
-  const filename = document.createElement('strong'); filename.textContent = job.filename;
+  const filename = document.createElement('strong'); filename.textContent = window.PortalRunNames.runName(job);
   const status = document.createElement('span'); status.className = 'status'; status.dataset.state = job.status;
   status.textContent = job.status.replaceAll('_', ' ');
   title.append(filename, status);
@@ -180,7 +180,7 @@ async function downloadRecording(job, button) {
     const response = await request('/api/jobs/' + encodeURIComponent(job.id) + '/recording');
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a'); link.href = url; link.download = 'cartpole-run-' + job.id + '.zip';
+    const link = document.createElement('a'); link.href = url; link.download = window.PortalRunNames.runName(job) + '.zip';
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   } catch (error) { message(error.message); }
