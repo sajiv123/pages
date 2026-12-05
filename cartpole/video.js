@@ -149,8 +149,10 @@
     }
     paint(generation) {
       if (generation !== this.generation) return;
-      // Capture/encoding stay at 80 fps; draw only the latest frame at up to 30 fps.
-      if (this.latest && performance.now() - this.lastPaintAt >= 1000 / 30) {
+      // The encoded stream already sets the source rate. Paint each fresh frame
+      // at the next display refresh; a second elapsed-time gate skips frames
+      // when its 30 Hz clock drifts against a 60/120/144 Hz display clock.
+      if (this.latest) {
         const frame = this.latest; this.latest = null;
         try {
           this.draw(frame,frame.displayWidth,frame.displayHeight,'h264');
