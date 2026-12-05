@@ -15,6 +15,7 @@
       this.canvas = canvas; this.context = canvas.getContext('2d', {alpha: false}); this.callbacks = callbacks;
       this.generation = 0; this.controller = null; this.decoder = null; this.latest = null; this.frames = 0; this.lastPaintAt = 0;
       this.renderedFrames = 0; this.failures = 0; this.lastError = ''; this.mode = 'stopped';
+      this.relativeTransportLagMs = 0;
     }
     stop(preserveFrame = false) {
       this.generation++; this.controller?.abort(); clearTimeout(this.reconnectTimer); clearInterval(this.watchdog);
@@ -33,7 +34,7 @@
     diagnostics() {
       return {mode: this.mode, renderedFrames: this.renderedFrames, decodedFrames: this.frames,
         frameAgeMs: this.renderedFrames ? performance.now() - this.lastPaintAt : null,
-        reconnects: this.failures, lastError: this.lastError};
+        reconnects: this.failures, lastError: this.lastError, relativeTransportLagMs: this.relativeTransportLagMs};
     }
     draw(frame, width, height, mode) {
       if (this.canvas.width !== width) this.canvas.width = width;
@@ -41,6 +42,7 @@
       this.context.drawImage(frame, 0, 0);
       this.lastPaintAt = performance.now(); this.renderedFrames++; this.mode = mode;
       this.callbacks.frame?.({mode});
+      if (mode === 'h264' && this.relativeTransportLagMs > 1500) this.callbacks.status?.('Catching up video');
     }
     retryVideo(format, error = 'No fresh video frames') {
       // Abort a stalled reader without waiting for browser cancellation to settle.
@@ -192,7 +194,8 @@
         if (generation !== this.generation || controller.signal.aborted) { await response.body?.cancel().catch(() => {}); return; }
         if (!response.ok || !response.body) throw Error('Video stream unavailable (' + response.status + ')');
         reader = response.body.getReader(); let pending = new Uint8Array(0), waitKey = true;
-        let startTimestamp = null, arrivalStart = 0, newestTimestamp = 0;
+        let startTimestamp = null, arrivalStart = 0, newestTimestamp = 0, lagStartedAt = null;
+        this.relativeTransportLagMs = 0;
         cancelAnimationFrame(this.paintRequest); this.paint(generation);
         while (!controller.signal.aborted && generation === this.generation) {
           const {value, done} = await reader.read(); if (done) break;
@@ -215,7 +218,17 @@
             offset += 13 + size;
           }
           pending = pending.slice(offset);
-          if (startTimestamp !== null && performance.now() - arrivalStart - (newestTimestamp - startTimestamp) / 1000 > 1500) throw Error('Reconnecting to current video');
+          if (startTimestamp !== null) {
+            const now = performance.now();
+            this.relativeTransportLagMs = Math.max(0, now - arrivalStart - (newestTimestamp - startTimestamp) / 1000);
+            // A brief transport burst can catch up on this connection. Label it
+            // while allowing bounded recovery, rather than adding a new handshake.
+            if (this.relativeTransportLagMs > 1500) {
+              if (lagStartedAt === null) lagStartedAt = now;
+              this.callbacks.status?.('Catching up video');
+              if (this.relativeTransportLagMs > 5000 || now - lagStartedAt >= 2500) throw Error('Reconnecting to current video');
+            } else lagStartedAt = null;
+          }
         }
       } catch (error) { if (!failure) failure = error; }
       finally {
