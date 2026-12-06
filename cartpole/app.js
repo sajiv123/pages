@@ -526,9 +526,9 @@ function renderDisturbance(){
  }
  $('disturbance-stop').disabled=window.portalCanControl===false||disturbanceSending||!state?.active||state.phase==='stopping';
  const patternLabel=({together:'Vertical oscillation',opposed:'Angled oscillation',varied:'Random'})[state?.pattern];
- $('disturbance-badge').textContent=state?.active ? (patternLabel?patternLabel+' · ':'')+ ({pending:'Requested',starting:'Starting',running:'Running',stopping:'Returning to midpoint'}[state.phase]||'Active') : 'Stopped';
+ $('disturbance-badge').textContent=state?.active ? (patternLabel?patternLabel+' · ':'')+ ({pending:'Requested',starting:'Starting',running:'Running',stopping:'Returning to midpoint'}[state.phase]||'Active') : state?.ready ? 'Ready' : state?.job_id ? 'Waiting' : 'No active run';
  const phaseMessage={pending:'Requested.',starting:'Starting…',running:'Running.',stopping:'Stopping…'}[state?.phase];
- $('disturbance-status').textContent=state?.error||phaseMessage||(state?.job_id&&state.referenced===false?'Disturbances unavailable: midpoint reference needed.':'');
+ $('disturbance-status').textContent=state?.error||phaseMessage||(state?.ready?'Ready — choose a disturbance.':state?.message)||(state?.job_id&&state.referenced===false?'Disturbances unavailable: midpoint reference needed.':'');
 }
 async function pollDisturbance(){
  clearTimeout(disturbanceTimer);

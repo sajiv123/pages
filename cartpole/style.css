@@ -67,3 +67,9 @@ nav a[aria-current="page"]{color:var(--accent);font-weight:650;text-decoration:u
 .camera-connection-box[data-connection="live"]{background:#edf6f0;border-color:#c0d9c8;color:#246643}
 .account-box #signin-status a{color:inherit;font-weight:650;text-decoration:underline;text-underline-offset:3px}
 @media(max-width:600px){#live-lab .page-heading{align-items:center;flex-wrap:wrap;gap:10px}.camera-connection-box{padding:6px 9px;font-size:.75rem}}
+
+/* Keep Stop beside the camera connection status on Demo and Experiment. */
+.live-status-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-left:auto;max-width:100%}
+.live-status-actions .camera-connection-box{margin-left:0}
+.live-status-actions #stop-run{flex-shrink:0;color:#9b2c2c;border-color:#d9a4a4}
+@media(max-width:600px){.live-status-actions{flex-wrap:wrap;gap:8px}}
