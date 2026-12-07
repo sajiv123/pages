@@ -2,6 +2,30 @@
 let accessEnabled = true, accessState = null, accessTimer = null, accessPolling = false;
 let managerHardware = null, managerHardwarePolling = false, publicVideoTimer=null;
 let googleNonce = '', lastActivitySent = 0, accessServerOffset = 0, accessReceivedAt = 0;
+let accessBooting = false, accessRetryTimer = null, accessRetryAttempt = 0;
+let accessReconnectNeeded = false, accessPublicVideoStarted = false;
+
+function accessRetryable(error) {
+  return error.status >= 500 || error.status === 408 || error.status === 429 ||
+    (!error.status && (error.name === 'TypeError' || error.name === 'AbortError' ||
+      /fetch|abort|network|connection|timed out|could not load/i.test(error.message || '')));
+}
+function clearAccessRetry() {
+  clearTimeout(accessRetryTimer); accessRetryTimer = null;
+  accessRetryAttempt = 0; accessReconnectNeeded = false;
+}
+function scheduleAccessRetry(error) {
+  if (!accessRetryable(error)) return;
+  accessReconnectNeeded = true;
+  if (accessRetryTimer !== null) return;
+  const delay = Math.min(15000, 2000 * 2 ** Math.min(accessRetryAttempt++, 3));
+  accessRetryTimer = setTimeout(() => { accessRetryTimer = null; bootAccess(); }, delay);
+}
+function reconnectAccess() {
+  if (accessReconnectNeeded && !document.hidden) bootAccess();
+}
+window.addEventListener('online', reconnectAccess);
+document.addEventListener('visibilitychange', reconnectAccess);
 
 function accessText(id, text) { $(id).textContent = text; }
 function timeLeft(seconds) {
@@ -227,7 +251,12 @@ async function prepareGoogle() {
     window.google.accounts.id.renderButton($('google-signin'), {type:'standard', theme:'outline', size:'medium', text:'signin_with'});
     $('signin-retry').hidden = true;
     accessText('signin-status', '');
-  } catch (error) { accessText('signin-status', 'Google sign-in is unavailable: ' + error.message); $('signin-retry').hidden = false; }
+    clearAccessRetry();
+    return true;
+  } catch (error) {
+    showAccessConnectionError(error); $('signin-retry').hidden = false;
+    scheduleAccessRetry(error); return false;
+  }
 }
 
 async function sendHumanActivity(event) {
@@ -241,50 +270,56 @@ document.addEventListener('pointerdown', sendHumanActivity);
 document.addEventListener('keydown', sendHumanActivity);
 
 async function loadGoogle() {
-  if (window.google?.accounts?.id) return prepareGoogle();
-  let script = document.getElementById('google-identity-script');
-  if (script) script.remove();
-  script = document.createElement('script'); script.id = 'google-identity-script';
-  script.src = 'https://accounts.google.com/gsi/client'; script.async = true;
-  script.onload = prepareGoogle;
-  script.onerror = () => {
-    accessText('signin-status', 'Google sign-in could not load. Check your connection and retry.');
-    $('signin-retry').hidden = false;
-  };
-  document.head.append(script);
+  if (!window.google?.accounts?.id) {
+    await new Promise((resolve, reject) => {
+      document.getElementById('google-identity-script')?.remove();
+      const script = document.createElement('script'); script.id = 'google-identity-script';
+      script.src = 'https://accounts.google.com/gsi/client'; script.async = true;
+      const fail = message => { clearTimeout(timer); script.remove(); reject(new TypeError(message)); };
+      const timer = setTimeout(() => fail('Google sign-in connection timed out.'), 12000);
+      script.onload = () => { clearTimeout(timer); resolve(); };
+      script.onerror = () => fail('Google sign-in could not load.');
+      document.head.append(script);
+    });
+  }
+  return prepareGoogle();
 }
 function showAccessConnectionError(error) {
-  const network = !error.status && (error.name === 'TypeError' || error.name === 'AbortError' || /fetch|abort|network/i.test(error.message || ''));
-  if (!network) { accessText('signin-status', error.message + ' Retry when the connection is available.'); return; }
-  accessText('signin-status', 'Cannot reach the rig. ');
-  $('signin-retry').textContent = 'Retry connection';
+  if (!accessRetryable(error)) { accessText('signin-status', error.message); return; }
+  accessText('signin-status', 'Rig connection interrupted. Retrying automatically… ');
+  $('signin-retry').textContent = 'Retry now';
   if (apiOrigin && apiOrigin !== location.origin) {
     const link = document.createElement('a');
     link.href = apiURL('/#demo'); link.target = '_blank'; link.rel = 'noopener';
-    link.textContent = 'Open the direct portal';
+    link.textContent = 'Open public rig portal';
     $('signin-status').append(link);
-    $('signin-status').append(document.createTextNode(' or check this site’s local-network permission.'));
-  } else $('signin-status').append(document.createTextNode('Check the connection and retry.'));
+  }
 }
 async function bootAccess() {
+  if (accessBooting) return;
+  accessBooting = true;
+  clearTimeout(accessRetryTimer); accessRetryTimer = null;
   controlUI();
   $('signin-retry').hidden = true;
   $('signin-retry').textContent = 'Retry sign-in';
   accessText('signin-status', 'Loading sign-in…');
-  // Authentication boot does not depend on camera/config requests succeeding.
-  pollPublicVideo();
+  // Retry only connection setup and reads. Never replay a run or a login credential.
+  if (!accessPublicVideoStarted) { accessPublicVideoStarted = true; pollPublicVideo(); }
   try {
     const settings = await api('/api/auth/config');
     if (!settings.enabled || !settings.google_client_id) throw new Error('Google sign-in is not configured on the portal server.');
     window.portalGoogleClientId = settings.google_client_id;
-    loadGoogle();
+    if (!await loadGoogle()) return;
     if (token) await refresh();
     await pollAccess();
     if(typeof pollOwnedData==='function')pollOwnedData();
+    clearAccessRetry();
   } catch (error) {
     showAccessConnectionError(error);
     $('signin-retry').hidden = false;
-  }
+    scheduleAccessRetry(error);
+  } finally { accessBooting = false; }
 }
 $('signin-retry').onclick = bootAccess;
 bootAccess();
+
