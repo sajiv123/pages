@@ -340,7 +340,7 @@ async function submitExperiment(event) {
     sessionStorage.setItem('cartpole-experiment-job', job.id);
     jobs = [job, ...jobs.filter(row => row.id !== job.id)]; renderJobs();
     $('upload').textContent = 'Run experiment';
-    message(job.status === 'pending' ? 'Experiment queued. No manual approval is required.' : 'Experiment accepted. Showing its current status.');
+    message(job.status === 'pending' ? 'Experiment queued.' : 'Experiment accepted. Showing its current status.');
     await refreshOwnedData();
     pollRunClock();
   } catch (error) {
@@ -650,7 +650,7 @@ $('competition-form').onsubmit=async event=>{
   try {
     const file=$('competition-file').files[0],artifact=await submissionArtifact(file);
     await api('/api/competition/entries',{...artifact,filename:file.name,sensor_source:'magnetic-step',duration:Number($('competition-duration').value),recording:'detailed',idempotency_key:crypto.randomUUID(),display_name:$('competition-name').value.trim(),title:$('competition-title').value.trim()});
-    $('competition-status').textContent='Competition run queued. No manual approval is required.';
+    $('competition-status').textContent='Competition run queued.';
     await refreshCompetition();await refreshOwnedData();
   }catch(error){$('competition-status').textContent=error.message;}
   finally{window.portalAccessChanged?.();}
