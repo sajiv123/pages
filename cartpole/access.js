@@ -40,7 +40,7 @@ function controlUI() {
   window.portalPresenceChanged?.();
   window.portalCameraAccessChanged?.();
   if(typeof renderDisturbance==='function')renderDisturbance();
-  $('upload').disabled=!allowed;
+  $('upload').disabled=!allowed||Boolean(window.portalExperimentSubmitting);
   $('competition-submit').disabled=!allowed;
   if(window.portalRenderDemoControls)window.portalRenderDemoControls();
   else for(const id of ['controller','policy']){
@@ -220,7 +220,7 @@ function clearPrivateViews(){
   $('rig-status').hidden=true;
   $('result').open=false;$('result-body').textContent='Select a run to inspect its result.';
   $('manager-reviews').replaceChildren();$('competition-entries').replaceChildren();
-  $('review-body').textContent='';$('review-dialog').close();$('approval-dialog').close();
+  $('review-body').textContent='';$('review-dialog').close();
   managerHardware=null;$('manager-hardware-status').textContent='';
   if(typeof refreshDrive==='function')refreshDrive();
 }

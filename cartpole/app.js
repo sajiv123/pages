@@ -4,7 +4,7 @@ const deployment = window.CARTPOLE_CONFIG || {};
 const apiOrigin = deployment.apiOrigin || '';
 const apiURL = path => apiOrigin + path;
 let token = sessionStorage.getItem('cartpole-token') || '';
-let approvalJob = null, identity = null;
+let identity = null;
 let jobs = [], config = {}, activeView = 'demo';
 let competitionEntries = [], driveState = null, dataPollTimer = null;
 const temporarilyHiddenViews = new Set(['docs','compete']);
@@ -149,6 +149,21 @@ function offerArtifactDownload(job, bytes, buttonId = 'artifact-download') {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   };
 }
+let experimentSubmission = null;
+let experimentJobId = sessionStorage.getItem('cartpole-experiment-job');
+window.portalExperimentSubmitting = false;
+function experimentFailure(job) {
+  if (job.result?.error === 'policy_abstained') return 'Controller returned no action (None), so the trial stopped. Check the controller’s observation checks and timing.';
+  return job.result?.preflight_failure?.reason || job.result?.error || 'The trial stopped before completion. Open its run details.';
+}
+function renderExperimentStatus() {
+  const host = $('experiment-status');
+  if (!identity || !token) { host.textContent = 'Sign in and join the queue to run an experiment.'; return; }
+  const job = jobs.find(row => row.id === experimentJobId);
+  if (!job) { host.textContent = 'Validated uploads enter the rig queue automatically during your turn.'; return; }
+  const labels = {pending:'Queued. The worker will prepare the rig automatically.', claimed:'Preparing the rig and controller…', running:'Experiment running.', succeeded:'Experiment completed. Its recording is in Past data.', cancelled:'Experiment cancelled.'};
+  host.textContent = job.status === 'failed' ? 'Experiment stopped: ' + experimentFailure(job) : labels[job.status] || 'Checking experiment status…';
+}
 function runRow(job) {
   const row = document.createElement('article'); row.className = 'run';
   const title = document.createElement('div'); title.className = 'run-title';
@@ -160,7 +175,7 @@ function runRow(job) {
   detail.textContent = `${job.duration} seconds · ${job.source === 'simulation' ? 'Simulation' : 'Physical rig'} · ${new Date(job.created * 1000).toLocaleString()}`;
   row.append(title, detail);
   if (job.status === 'failed') {
-    const parts = [job.result?.error, job.result?.preflight_failure?.reason,
+    const parts = [job.result?.error === 'policy_abstained' ? experimentFailure(job) : job.result?.error, job.result?.preflight_failure?.reason,
       job.result?.executor_fault_name === 'NONE' ? null : job.result?.executor_fault_name]
       .filter(value => typeof value === 'string' && value.length).map(value => value.slice(0, 1024));
     if (parts.length) {
@@ -193,7 +208,7 @@ function downloadButton(job) {
 function renderJobs() {
   if(!identity||!token)ownedJobsReady=false;
   if(!identity||!token||jobs.some(job=>job.id===submittedDemoId&&finishedJobStatuses.includes(job.status)))submittedDemoId=null;
-  renderDemoControls();
+  renderDemoControls(); renderExperimentStatus();
   $('jobs').replaceChildren(); $('data-jobs').replaceChildren();
   const active = jobs.filter(job => ['awaiting_approval','pending','claimed','running'].includes(job.status));
   const past = jobs.filter(job => ['succeeded','failed','cancelled'].includes(job.status));
@@ -239,28 +254,7 @@ function renderJobs() {
     row.append(note,actions); $('data-jobs').append(row);
   }
 }
-async function refreshReviews() {
-  const host=$('manager-reviews'); host.replaceChildren();
-  if (!identity?.manager) return;
-  try {
-    const data=await api('/api/manager/reviews');
-    if (!identity?.manager) return;
-    const title=document.createElement('h3');title.textContent='Pending physical uploads';host.append(title);
-    for (const job of data.jobs) {
-      const row=runRow(job);
-      row.append(action('Inspect artifact',async()=>{
-        try {
-          const artifact=await api('/api/jobs/'+job.id+'/artifact');
-          if(artifact.sha256!==job.artifact)throw Error('Artifact identity changed');
-          const bytes=Uint8Array.from(atob(artifact.artifact_base64||artifact.source_base64),c=>c.charCodeAt(0));
-          $('review-body').textContent=artifactInspection(job,artifact,bytes);
-          offerArtifactDownload(job,bytes,'review-download');$('review-dialog').showModal();
-        } catch(error){message(error.message);}
-      }),action('Approve physical run',()=>openApproval(job),false));host.append(row);
-    }
-    if(!data.jobs.length){const empty=document.createElement('p');empty.textContent='No uploads awaiting approval.';host.append(empty);}
-  } catch(error){host.textContent=error.message;}
-}
+async function refreshReviews() { $('manager-reviews').replaceChildren(); }
 async function refreshRigStatus() {
   const credential = token;
   if (!credential) return;
@@ -325,29 +319,46 @@ $('file').onchange = () => {
   $('file-label').textContent = file?.name || 'Choose a controller or policy';
   $('file-kind').textContent = file ? artifactFormat(file.name) || 'Unsupported file' : '.py / .zip / .json';
 };
-$('submission').onsubmit = async event => {
-  event.preventDefault(); const file = $('file').files[0];
+async function submitExperiment(event) {
+  event.preventDefault();
+  if (window.portalExperimentSubmitting) return;
+  if (!window.portalCanControl) { $('experiment-status').textContent = 'Join the queue and wait for your turn before submitting.'; return; }
+  const file = $('file').files[0], duration = Number($('duration').value), recording = $('recording').value;
+  window.portalExperimentSubmitting = true;
   $('upload').disabled = true;
+  let accepted = false;
   try {
-    const artifact = await submissionArtifact(file);
-    const body = {...artifact, filename: file.name, sensor_source: 'magnetic-step', duration: Number($('duration').value), idempotency_key: crypto.randomUUID()};
-    if (config.recording_modes?.includes($('recording').value)) body.recording = $('recording').value;
-    await api('/api/jobs', body); await refresh(); message('Experiment queued.');
-  } catch (error) { message(error.message); }
-  finally { $('upload').disabled = false; window.portalAccessChanged?.(); }
-};
-function openApproval(job) {
-  approvalJob = job; $('approval-detail').textContent = `${job.filename} · ${job.duration} seconds · ${job.source}\nSHA-256: ${job.artifact}`;
-  $('approval-error').textContent = ''; $('approval-dialog').showModal();
+    if (!experimentSubmission || experimentSubmission.file !== file || experimentSubmission.duration !== duration || experimentSubmission.recording !== recording) {
+      const artifact = await submissionArtifact(file);
+      const body = {...artifact, filename:file.name, sensor_source:'magnetic-step', duration, idempotency_key:crypto.randomUUID()};
+      if (config.recording_modes?.includes(recording)) body.recording = recording;
+      experimentSubmission = {file, duration, recording, body};
+    }
+    $('experiment-status').textContent = 'Submitting experiment…';
+    const job = await api('/api/jobs', experimentSubmission.body);
+    accepted = true; experimentSubmission = null; experimentJobId = job.id;
+    sessionStorage.setItem('cartpole-experiment-job', job.id);
+    jobs = [job, ...jobs.filter(row => row.id !== job.id)]; renderJobs();
+    $('upload').textContent = 'Run experiment';
+    message(job.status === 'pending' ? 'Experiment queued. No manual approval is required.' : 'Experiment accepted. Showing its current status.');
+    await refreshOwnedData();
+    pollRunClock();
+  } catch (error) {
+    if (accepted) {
+      $('experiment-status').textContent = 'Experiment accepted. Reconnecting to its status…';
+    } else {
+      const retryable = !error.status || error.status >= 500;
+      const text = retryable && experimentSubmission ? 'Connection interrupted. Retry submission uses the same request and will not duplicate an accepted run.' : error.message;
+      $('experiment-status').textContent = text; message(text);
+      if (retryable && experimentSubmission) $('upload').textContent = 'Retry submission';
+    }
+  } finally {
+    window.portalExperimentSubmitting = false;
+    $('upload').disabled = !window.portalCanControl;
+    window.portalAccessChanged?.();
+  }
 }
-$('approval-cancel').onclick = () => $('approval-dialog').close();
-$('approval-dialog').addEventListener('close', () => { approvalJob = null; });
-$('approval-confirm').onclick = async () => {
-  if (!approvalJob) return; const job = approvalJob; $('approval-confirm').disabled = true;
-  try { await api('/api/jobs/' + job.id + '/approve', {artifact: job.artifact, sensor_source: job.source, duration: job.duration}); $('approval-dialog').close(); await refresh(); }
-  catch (error) { $('approval-error').textContent = error.message; }
-  finally { $('approval-confirm').disabled = false; }
-};
+$('submission').onsubmit = submitExperiment;
 function setCameraLive(live) {
   const box = $('camera-connection');
   const state = live ? 'live' : 'waiting';
@@ -639,7 +650,7 @@ $('competition-form').onsubmit=async event=>{
   try {
     const file=$('competition-file').files[0],artifact=await submissionArtifact(file);
     await api('/api/competition/entries',{...artifact,filename:file.name,sensor_source:'magnetic-step',duration:Number($('competition-duration').value),recording:'detailed',idempotency_key:crypto.randomUUID(),display_name:$('competition-name').value.trim(),title:$('competition-title').value.trim()});
-    $('competition-status').textContent='Competition run submitted. Awaiting manager approval.';
+    $('competition-status').textContent='Competition run queued. No manual approval is required.';
     await refreshCompetition();await refreshOwnedData();
   }catch(error){$('competition-status').textContent=error.message;}
   finally{window.portalAccessChanged?.();}
@@ -669,7 +680,7 @@ $('drive-disconnect').onclick=async()=>{
 async function pollOwnedData(){
   clearTimeout(dataPollTimer);
   if(identity&&!document.hidden){await refreshOwnedData();if(activeView==='compete')await refreshCompetition();}
-  dataPollTimer=setTimeout(pollOwnedData,10000);
+  dataPollTimer=setTimeout(pollOwnedData,jobs.some(job=>activeJobStatuses.includes(job.status))?3000:10000);
 }
 window.portalPagesReady=true;
 
